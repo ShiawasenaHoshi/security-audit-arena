@@ -209,7 +209,11 @@ def run_cell(runner: dict, prompt: str, paths: dict[str, Path], run_dir: Path, *
                     if isinstance(block, dict) and block.get("type") == "tool_use":
                         info["tool_calls"][block.get("name", "?")] += 1
             elif et == "result":
+                # после фоновых сабагентов главная сессия просыпается и выдаёт ещё один result;
+                # стоимость и modelUsage в них накопительные, num_turns — нет
                 info["result"] = ev
+                info["num_turns_total"] = info.get("num_turns_total", 0) + int(ev.get("num_turns") or 0)
+                info["result_events"] = info.get("result_events", 0) + 1
         proc.wait()
     finally:
         timer.cancel()
@@ -247,8 +251,29 @@ def usage_from(info: dict) -> dict:
         "duration_ms": r.get("duration_ms"),
         "duration_api_ms": r.get("duration_api_ms"),
         "wall_s": info.get("wall_s"),
-        "num_turns": r.get("num_turns"),
+        "num_turns": info.get("num_turns_total", r.get("num_turns")),
+        "result_events": info.get("result_events"),
         "tool_calls_main_stream": info.get("tool_calls"),
         "status": info.get("status"),
         "usage_main_thread_only": r.get("usage"),  # справочно: без сабагентов
     }
+
+
+def info_from_transcript(path: Path, wall_s: float | None, status: str | None) -> dict:
+    """Пересборка сведений о прогоне из transcript.jsonl (для arena rescan)."""
+    info: dict = {"result": None, "tool_calls": Counter(), "wall_s": wall_s, "status": status}
+    for line in open(path, encoding="utf-8"):
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") == "assistant":
+            for block in (ev.get("message") or {}).get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "tool_use":
+                    info["tool_calls"][block.get("name", "?")] += 1
+        elif ev.get("type") == "result":
+            info["result"] = ev
+            info["num_turns_total"] = info.get("num_turns_total", 0) + int(ev.get("num_turns") or 0)
+            info["result_events"] = info.get("result_events", 0) + 1
+    info["tool_calls"] = dict(info["tool_calls"])
+    return info

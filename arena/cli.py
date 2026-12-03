@@ -164,6 +164,16 @@ def _iter_runs(run_root: Path):
         yield m.parent, json.loads(m.read_text())
 
 
+def cmd_rescan(args):
+    """Пересчитать usage.json по сохранённым транскриптам (после исправлений учёта)."""
+    run_root = RUNS / args.run
+    for d, man in _iter_runs(run_root):
+        adapter = ADAPTERS[man["cell"]["runner"]]
+        info = adapter.info_from_transcript(d / "transcript.jsonl", man.get("wall_s"), man.get("status"))
+        _dump(d / "usage.json", adapter.usage_from(info))
+    cmd_score(args)
+
+
 def cmd_score(args):
     run_root = RUNS / args.run
     from .config import load_pool
@@ -222,6 +232,9 @@ def main(argv=None):
     s = sub.add_parser("score")
     s.add_argument("--run", required=True)
     s.set_defaults(func=cmd_score)
+    rs = sub.add_parser("rescan")
+    rs.add_argument("--run", required=True)
+    rs.set_defaults(func=cmd_rescan)
     rp = sub.add_parser("report")
     rp.add_argument("--run", required=True)
     rp.set_defaults(func=lambda a: cmd_report(a))
