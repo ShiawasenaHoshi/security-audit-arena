@@ -84,6 +84,7 @@ def prepare_cell(cell_id: str, snapshot: Path, skills: list[tuple[str, Path]]) -
         paths[k].mkdir(parents=True)
     for name, src in skills:
         shutil.copytree(src, paths["cfg"] / "skills" / name)
+    (paths["cfg"] / "settings.json").write_text(json.dumps({"permissions": permission_rules(paths)}, indent=2))
     return paths
 
 
@@ -91,6 +92,36 @@ def cleanup_cell(paths: dict[str, Path]):
     base = paths["target"].parent
     _make_writable(paths["target"])
     shutil.rmtree(base, ignore_errors=True)
+
+
+def _both(p: Path) -> list[str]:
+    """/tmp на macOS — ссылка на /private/tmp: правило пишется для обоих написаний."""
+    s = str(p)
+    out = [s]
+    if s.startswith("/tmp/"):
+        out.append("/private" + s)
+    return out
+
+
+def permission_rules(paths: dict[str, Path]) -> dict:
+    """Чтение — только снимок, out и скиллы прогона; запись — только out.
+    Всё прочее в режиме dontAsk запрещено (нет правила allow), плюс явные deny на домашний
+    каталог пользователя (HOME процесса claude подменён, поэтому путь берётся абсолютный)."""
+    real_home = os.path.expanduser("~")
+    allow, deny = [], []
+    for key in ("target", "out"):
+        for p in _both(paths[key]):
+            allow += [f"Read(/{p}/**)", f"Grep(/{p}/**)", f"Glob(/{p}/**)"]
+    for p in _both(paths["cfg"] / "skills"):
+        allow += [f"Read(/{p}/**)", f"Grep(/{p}/**)", f"Glob(/{p}/**)"]
+    for p in _both(paths["out"]):
+        allow += [f"Write(/{p}/**)", f"Edit(/{p}/**)"]
+    for p in _both(paths["target"]):
+        deny += [f"Write(/{p}/**)", f"Edit(/{p}/**)"]
+    for t in ("Read", "Grep", "Glob", "Write", "Edit"):
+        deny += [f"{t}(/{real_home}/**)"]
+    allow += ["Agent", "Task", "Skill", "TodoWrite"]
+    return {"allow": allow, "deny": deny, "defaultMode": "dontAsk"}
 
 
 def build_command(runner: dict, prompt: str, paths: dict[str, Path], model: str, max_budget: float | None) -> list[str]:
@@ -102,10 +133,8 @@ def build_command(runner: dict, prompt: str, paths: dict[str, Path], model: str,
         "--permission-mode", runner.get("permission_mode", "dontAsk"),
         "--tools", ",".join(tools),
         # чтение снимка и запись только в cwd (out/)
-        "--allowedTools", ",".join(
-            [t for t in tools if t not in ("Write", "Edit")]
-            + [f"Write(/{paths['out']}/**)", f"Edit(/{paths['out']}/**)"]
-        ),
+        # правила по путям лежат в CLAUDE_CONFIG_DIR/settings.json (permission_rules)
+        "--settings", str(paths["cfg"] / "settings.json"),
         "--disallowedTools", ",".join(runner.get("disallowed_tools", [])),
         "--strict-mcp-config",
         "--add-dir", str(paths["target"]),
@@ -139,7 +168,7 @@ def run_cell(runner: dict, prompt: str, paths: dict[str, Path], run_dir: Path, *
     transcript = open(run_dir / "transcript.jsonl", "w", encoding="utf-8")
     stderr = open(run_dir / "stderr.log", "w", encoding="utf-8")
 
-    info: dict = {"flags": _flags_for_manifest(cmd), "status": "running", "init": None, "result": None,
+    info: dict = {"flags": _flags_for_manifest(cmd), "permissions": json.loads(json.dumps(permission_rules(paths)).replace(os.path.expanduser("~"), "$HOME")), "status": "running", "init": None, "result": None,
                   "tool_calls": Counter(), "skill_check": None}
     t0 = time.time()
     started = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")

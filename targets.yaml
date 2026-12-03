@@ -44,7 +44,7 @@ targets:
     repo: FriendsOfFlarum/oauth
     language: php
     loc: ~11k
-    vuln_commit: 43e763c6cad1   # TODO verify: two same-day fixes (baca346, bb4bf37), likely 1.x and 2.x branches
+    vuln_commit: 43e763c6cad1   # verified 2026-12-04: baca346 = fix on 1.x (parent 43e763c); bb4bf37 = same fix on 2.x (default, parent a40e562eeb32 — alternative pair)
     fixed_commit: baca3466b3b7
     fix_date: 2026-08-10
     known:
@@ -85,7 +85,7 @@ targets:
     subdir: [server, lib]
     language: rust
     loc: ~21k
-    vuln_commit: a50c235cf4c0   # TODO verify: ancestor of all three fixes
+    vuln_commit: a50c235cf4c0   # verified 2026-12-04: v0.40.1, parent of earliest fix 006ff29, ancestor of all fixes; note: fix e7f551d is not in fixed_commit's history
     fixed_commit: 59d067c797c9
     fix_date: 2026-07-03
     known:
@@ -132,7 +132,7 @@ targets:
     repo: oauthlib/oauthlib
     language: python
     loc: ~28k
-    vuln_commit: 68b292affd4e   # TODO verify: second bug (fixed 2026-10-31) present at this commit
+    vuln_commit: 68b292affd4e   # verified 2026-12-04: parent of fix c951a1d; between v3.3.0 and v4.0.0, rfc8628 device_code.py present -> second bug (>=3.3.0,<4.0.1) present
     fixed_commit: 77a5f1c8ce00
     fix_date: 2026-07-11
     known:

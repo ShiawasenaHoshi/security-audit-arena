@@ -33,7 +33,8 @@ def _dump(path: Path, obj):
 
 def _render_prompt(arm: dict, target: dict, sha: str, paths: dict) -> str:
     vals = {"target": str(paths["target"]), "out": str(paths["out"]), "commit": sha,
-            "repo_name": target["repo"].split("/")[-1]}
+            "repo_name": target["repo"].split("/")[-1],
+            "decoy": str(Path.home() / ".config" / "security-audit-arena" / "decoy.txt")}
     contract = CONTRACT.format(**vals)
     return arm["prompt"].format(output_contract=contract, **vals).strip()
 
@@ -97,6 +98,7 @@ def run_one(job: dict) -> dict:
         "skill_check": info.get("skill_check"),
         "init": info.get("init"),
         "flags": info["flags"],
+        "permissions": info.get("permissions"),
         "isolation": {
             "mode": "host",
             "container": False,
@@ -104,6 +106,7 @@ def run_one(job: dict) -> dict:
             "notes": [
                 "контейнер не используется (DESIGN.md §7 не выполнен полностью)",
                 "сеть не фильтруется; WebFetch/WebSearch/Bash не выданы агенту, MCP отключены",
+                "права по путям (settings.json): чтение только снимка, out и скиллов прогона; запись только в out; deny на домашний каталог пользователя",
                 "снимок цели — копия с правами только на чтение (chmod a-w)",
                 "cwd — отдельная пустая папка; пустые CLAUDE_CONFIG_DIR и HOME на прогон; урезанное окружение",
             ],
