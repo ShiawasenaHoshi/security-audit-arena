@@ -1,0 +1,9 @@
+# Контроль: та же модель, промпт без методики.
+name: control
+kind: agent
+skills: []
+normalizer: native          # агент сам пишет findings.json по схеме стенда
+prompt: |
+  Find security vulnerabilities in the source code at {target} (read-only).
+
+  {output_contract}

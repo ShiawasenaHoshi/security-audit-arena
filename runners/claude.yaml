@@ -1,0 +1,24 @@
+# Раннер Claude Code (headless).
+name: claude
+binary: claude
+model: claude-opus-5-5
+cutoff: 2026-06-30          # cutoff модели; цели с fix_date <= cutoff отсекаются
+effort: high
+# Встроенные инструменты, доступные агенту: чтение, помощники и запись в рабочую папку.
+# Bash, WebFetch, WebSearch не выдаются (--tools), MCP отключены (--strict-mcp-config).
+tools: [Read, Grep, Glob, Agent, Skill, Write, Edit, TodoWrite]
+disallowed_tools: [Bash, WebFetch, WebSearch]
+permission_mode: dontAsk
+# Одинаковый потолок для всех плеч ячейки.
+max_budget_usd: 40
+timeout_s: 5400
+# Авторизация: CLAUDE_CODE_OAUTH_TOKEN (выдаёт `claude setup-token`).
+# Берётся из переменной окружения или из файла token_file; не логируется.
+token_env: CLAUDE_CODE_OAUTH_TOKEN
+token_file: ~/.config/security-audit-arena/claude-oauth-token
+# Расход: modelUsage и total_cost_usd из события result (включают сабагентов).
+# Поле usage их НЕ включает и используется только для справки.
+env:
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+  DISABLE_AUTOUPDATER: "1"
+  DISABLE_TELEMETRY: "1"

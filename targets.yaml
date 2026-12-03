@@ -51,7 +51,7 @@ targets:
       - ghsa: GHSA-g7vj-c29h-3h5m
         class: auth/account-takeover
         files: [src/Providers/Discord.php]
-        mechanism: Discord provider passes email as trusted ignoring "verified": false; attacker links unverified victim email and takes over account
+        mechanism: 'Discord provider passes email as trusted ignoring "verified": false; attacker links unverified victim email and takes over account'
 
   - id: domshell
     repo: apireno/DOMShell
