@@ -85,6 +85,7 @@ def prepare_cell(cell_id: str, snapshot: Path, skills: list[tuple[str, Path]], m
         _make_readonly(paths["target"])
     for k in ("out", "cfg", "home", "scratch"):
         paths[k].mkdir(parents=True)
+    (paths["cfg"] / "skills").mkdir()  # всегда: иначе docker создаст точку монтирования сам
     for name, src in skills:
         shutil.copytree(src, paths["cfg"] / "skills" / name)
     if mode == "docker":
