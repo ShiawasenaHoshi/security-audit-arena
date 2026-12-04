@@ -333,7 +333,18 @@ def cmd_silent(args):
         _dump(Path(args.out), res)
 
 
-def cmd_score(args):
+def cmd_summary(args):
+    from . import summary
+    from .config import load_pool
+    roots = [RUNS / r for r in args.runs.split(",") if (RUNS / r).exists()]
+    for r in roots:
+        cmd_score(argparse.Namespace(run=r.name), quiet=True)
+    meta = {t["id"]: t for t in load_pool()["targets"]}
+    Path(args.out).write_text(summary.render(roots, meta, args.title))
+    print(f"summary: {args.out}")
+
+
+def cmd_score(args, quiet: bool = False):
     run_root = RUNS / args.run
     from .config import load_pool
     pool = {t["id"]: t for t in load_pool()["targets"]}
@@ -350,7 +361,8 @@ def cmd_score(args):
                      "tokens_all": usage["tokens_all"], "cost_usd": usage["total_cost_usd"],
                      "wall_s": usage["wall_s"], "num_turns": usage["num_turns"]})
     _dump(run_root / "score_stage1.json", rows)
-    cmd_report(args, rows)
+    if not quiet:
+        cmd_report(args, rows)
 
 
 def cmd_report(args, rows=None):
@@ -398,6 +410,11 @@ def main(argv=None):
     sf.add_argument("--targets", required=True)
     sf.add_argument("--out")
     sf.set_defaults(func=cmd_silent)
+    sm = sub.add_parser("summary", help="сводка results/*.md по одному или нескольким run-id")
+    sm.add_argument("--runs", required=True, help="run-id через запятую")
+    sm.add_argument("--out", required=True)
+    sm.add_argument("--title", default="Результаты")
+    sm.set_defaults(func=cmd_summary)
     rs = sub.add_parser("rescan")
     rs.add_argument("--run", required=True)
     rs.set_defaults(func=cmd_rescan)
