@@ -3,6 +3,12 @@
 # vuln_commit — родитель самого раннего фикса; fixed_commit — самый поздний фикс (двойник для проверки ложных тревог).
 # Поля known[] — эталон для этапа 1 скоринга. Агенту они не показываются.
 # fix_commits — коммиты фикса этой GHSA (из ссылок advisory); по их диффу считаются строки для матча.
+# source: ghsa (по умолчанию) | repo-advisory (только в репозитории) | silent-fix (фикс без advisory;
+#   ghsa тогда — условный id silent-fix-<sha>). Тихие фиксы ищет `arena silent-fixes`.
+
+# Не добавлены (2026-12-04): fof-oauth GHSA-jm2c (только 2.x beta, на vuln_commit 1.x нет);
+# atomic-server GHSA-9r4p (коммит фикса не найден), GHSA-g2q9/vr56 (кода плагинов нет в v0.40.1);
+# rembg GHSA-9r52 (исправлена до vuln_commit).
 
 presets:
   smoke: [filegator]
@@ -24,6 +30,18 @@ targets:
         files: [src/Payments/Mollie.php, src/Models/Payment.php]
         function: processNotifyUrl
         mechanism: Mollie notify-callback marks order paid if payment id is "paid", without checking payment belongs to the order or amount matches
+      - ghsa: silent-fix-4e2c0964
+        fix_commits: [4e2c096447bf]
+        source: silent-fix         # «fix(security): verify Stripe onsite payments, block open redirects, scope refunds to order», 2026-11-30
+        class: business-logic/payment
+        files: [src/Classes/BasePaymentGateway.php, src/FormWidgets/PaymentAttempts.php, src/Payments/Stripe.php, src/Payments/PaypalExpress.php, src/Payments/Mollie.php]
+        mechanism: Stripe onsite payment not verified server-side before marking paid; open redirect via return/cancel URL; refunds not scoped to the order's own payment
+      - ghsa: silent-fix-b47b1602
+        fix_commits: [b47b16024007]
+        source: silent-fix         # «fix(stripe): verify checkout session before marking order paid on return URL», 2026-11-30
+        class: business-logic/payment
+        files: [src/Payments/Stripe.php]
+        mechanism: Stripe checkout return URL marks order paid without verifying the checkout session status/ownership
 
   - id: filegator
     repo: filegator/filegator
@@ -34,7 +52,7 @@ targets:
     fix_date: 2026-08-12
     known:
       - ghsa: GHSA-f74m-x83r-c4v4
-        fix_commits: [638737e560cb]
+        fix_commits: [638737e560cb, d876ac382530]   # d876: uniqid -> random_bytes для id архива
         class: authz
         files: [backend/Controllers/DownloadController.php, backend/Services/Archiver/Adapters/ZipArchiver.php]
         mechanism: GET /batchdownload streams batch zip by uniqid without checking it was created by the current user
@@ -43,6 +61,32 @@ targets:
         class: authz/path
         files: [backend/Controllers/UploadController.php]
         mechanism: resumableFilename used unfiltered and not namespaced per user as key in shared temp dir; read/append/delete other users' temp files
+      - ghsa: GHSA-h3qf-hr78-8c64
+        fix_commits: [8c31366c4c86]
+        source: repo-advisory      # опубликована в репозитории, в глобальной базе GHSA нет
+        class: injection/ldap
+        files: [backend/Services/Auth/Adapters/LDAP.php]
+        mechanism: login username concatenated into LDAP search filter without ldap_escape; filter injection by unauthenticated user
+      - ghsa: GHSA-4r6c-gx7v-584w
+        fix_commits: [ba0b6127a2c6]
+        source: repo-advisory
+        class: auth/session
+        files: [backend/Services/Auth/Adapters/LDAP.php]
+        mechanism: LDAP adapter does not regenerate session id on login and never revalidates the session user (fixation, stale authorization after disable/demotion)
+      - ghsa: silent-fix-242270b6
+        fix_commits: [242270b66787]
+        source: silent-fix         # GHSA нет; фикс «fix path traversal in escapeDots filter», 2026-09-20
+        class: path
+        files: [backend/Services/Storage/Filesystem.php]
+        function: escapeDots
+        mechanism: escapeDots/applyPathPrefix do not neutralise backslash dot sequences ('..\..'); user escapes homedir confinement
+      - ghsa: silent-fix-1bd11261
+        fix_commits: [1bd11261d66a]
+        source: silent-fix         # «login post fix», 2026-09-27
+        class: auth/type-juggling
+        files: [backend/Services/Auth/Adapters/JsonFile.php]
+        function: authenticate
+        mechanism: JsonFile adapter compares username with loose ==; a JSON boolean/non-string username in the login request matches any account whose password verifies
 
   - id: fof-oauth
     repo: FriendsOfFlarum/oauth
@@ -57,6 +101,12 @@ targets:
         class: auth/account-takeover
         files: [src/Providers/Discord.php]
         mechanism: 'Discord provider passes email as trusted ignoring "verified": false; attacker links unverified victim email and takes over account'
+      - ghsa: GHSA-88pg-6p5r-5cpr
+        fix_commits: [5ee33b792997]
+        source: repo-advisory      # <= 1.7.4; фикс на ветке 1.x, 2026-09-29
+        class: auth/account-takeover
+        files: [src/Providers/GitHub.php, src/Listeners/UpdateEmailFromProvider.php, src/Controllers/AuthController.php]
+        mechanism: email sync and GitHub provider trust unverified provider email addresses; account linking/takeover via unverified email
 
   - id: domshell
     repo: apireno/DOMShell
@@ -86,6 +136,18 @@ targets:
         class: race/tenant-isolation
         files: [internal/pipeline/orchestrator.go, internal/database/search.go]
         mechanism: per-pipeline shared BM25 index cleared and refilled per request; concurrent requests get each other's filtered documents
+      - ghsa: GHSA-68g8-gh8f-7rhg
+        fix_commits: [72e0785a6d7c]
+        source: repo-advisory
+        class: info-disclosure
+        files: [internal/pipeline/manager.go, internal/server/handlers.go]
+        mechanism: query API relays upstream LLM provider error text to unauthenticated caller, leaking part of the configured provider API key
+      - ghsa: GHSA-5qg5-rgp6-j5m5
+        fix_commits: [a09d4872356b]
+        source: repo-advisory
+        class: dos/resource-exhaustion
+        files: [internal/database/search.go, internal/pipeline/orchestrator.go]
+        mechanism: keyword-search arm reads the whole corpus and rebuilds a BM25 index on every unauthenticated request; cost scales with table size
 
   - id: atomic-server
     repo: ontola/atomic-server
@@ -111,6 +173,12 @@ targets:
         class: path
         files: [server/src/handlers/download.rs, lib/src/commit.rs]
         mechanism: user-controlled internalId in /download handler reads arbitrary files
+      - ghsa: GHSA-x277-3wcg-g9r2
+        fix_commits: [8a8badfd3099, 457c1dc9af4c]
+        source: repo-advisory      # >= 0.30.0, <= 0.40.2
+        class: xss/stored
+        files: [server/src/handlers/download.rs]
+        mechanism: uploaded files served inline from the same origin on /download; stored XSS leads to account takeover
 
   - id: djangocms-versioning
     repo: django-cms/djangocms-versioning
@@ -125,6 +193,18 @@ targets:
         class: authz
         files: [djangocms_versioning/models.py]
         mechanism: authorization bypass through user-controlled key, missing permission check
+      - ghsa: silent-fix-1f4205f6
+        fix_commits: [1f4205f6d50e]
+        source: silent-fix         # «fix: Enforce content change permission on draft change views (#609)», 2026-10-05
+        class: authz
+        files: [djangocms_versioning/admin.py, djangocms_versioning/models.py]
+        mechanism: draft change views do not enforce the content change permission; staff without it can edit drafts
+      - ghsa: silent-fix-bc897838
+        fix_commits: [bc897838ed73]
+        source: silent-fix         # «fix: DOM text reinterpreted as HTML (#572)», 2026-07-05
+        class: xss/dom
+        files: [djangocms_versioning/static/djangocms_versioning/js/base.js]
+        mechanism: DOM text re-inserted as HTML in versioning admin JS (DOM XSS)
 
   - id: djangocms-moderation
     repo: django-cms/djangocms-moderation
@@ -139,6 +219,12 @@ targets:
         class: authz
         files: [djangocms_moderation/admin.py, djangocms_moderation/models.py]
         mechanism: moderation comments disclosed to staff who are not participants of the request
+      - ghsa: silent-fix-32f984a8
+        fix_commits: [32f984a8ca45]
+        source: silent-fix         # «fix: Apply security hardening fixes (#395)», 2026-09-07
+        class: xss/hardening
+        files: [djangocms_moderation/views.py, djangocms_moderation/static/djangocms_moderation/js/libs/htmldiff.js]
+        mechanism: security hardening in moderation views and htmldiff (unescaped content rendering)
 
   - id: oauthlib
     repo: oauthlib/oauthlib
@@ -158,6 +244,48 @@ targets:
         class: auth-logic
         files: [oauthlib/oauth2/rfc8628/grant_types/device_code.py, oauthlib/oauth2/rfc8628/endpoints/device_authorization.py]
         mechanism: bearer token retrievable by any client knowing a valid client id (device flow)
+      - ghsa: GHSA-hj66-6f7g-4r5v
+        fix_commits: [c888359f3c42]
+        source: repo-advisory      # >= 0.6.1, <= 3.3.1
+        class: xss/jsonp
+        files: [oauthlib/oauth2/rfc6749/endpoints/revocation.py]
+        mechanism: RevocationEndpoint echoes unsanitised JSONP callback; arbitrary JavaScript in the response
+      - ghsa: GHSA-xpv3-w29h-x7cv
+        fix_commits: [40b0ab56da36]
+        source: repo-advisory      # >= 3.0.0, < 3.3.2
+        class: crypto/timing
+        files: [oauthlib/oauth2/rfc6749/grant_types/authorization_code.py]
+        mechanism: PKCE code_verifier compared with non-constant-time comparison (timing attack)
+      - ghsa: silent-fix-e1a31853
+        fix_commits: [e1a318532983]
+        source: silent-fix         # «Reject code_verifier when the authorization code has no code_challenge», 2026-10-30
+        class: auth-logic/pkce
+        files: [oauthlib/oauth2/rfc6749/grant_types/authorization_code.py]
+        mechanism: token request with code_verifier accepted for a code issued without code_challenge (PKCE downgrade)
+      - ghsa: silent-fix-06ffcf63
+        fix_commits: [06ffcf637cfd]
+        source: silent-fix         # «Reject CR/LF in MAC header nonce and ext to prevent header injection», 2026-10-01
+        class: injection/header
+        files: [oauthlib/oauth2/rfc6749/tokens.py]
+        mechanism: CR/LF in MAC token nonce/ext injected into Authorization header
+      - ghsa: silent-fix-2388af80
+        fix_commits: [2388af80a399]
+        source: silent-fix         # «Validate response_mode before returning redirectable authorization errors», 2026-10-08
+        class: open-redirect/response-mode
+        files: [oauthlib/oauth2/rfc6749/errors.py, oauthlib/oauth2/rfc6749/grant_types/authorization_code.py, oauthlib/oauth2/rfc6749/grant_types/base.py]
+        mechanism: unvalidated response_mode used when redirecting authorization errors to the client
+      - ghsa: silent-fix-ab6abc43
+        fix_commits: [ab6abc435654]
+        source: silent-fix         # «Fix ReDoS in Request.__repr__ body sanitization», 2026-10-30
+        class: dos/redos
+        files: [oauthlib/common.py]
+        mechanism: super-linear regex in Request.__repr__ body sanitisation (ReDoS on crafted body)
+      - ghsa: silent-fix-fb9d0392
+        fix_commits: [fb9d0392a739]
+        source: silent-fix         # «Sanitize tokens and secrets in log output», 2026-10-30
+        class: info-disclosure/logging
+        files: [oauthlib/common.py, oauthlib/oauth1/rfc5849/__init__.py, oauthlib/oauth1/rfc5849/signature.py]
+        mechanism: tokens, secrets and signatures written to debug logs
 
   - id: rembg
     repo: danielgatis/rembg
@@ -172,3 +300,9 @@ targets:
         class: path/auth
         files: [rembg/sessions/sam.py]
         mechanism: unauthenticated SAM model path injection permits local file disclosure
+      - ghsa: silent-fix-d7ac7e9a
+        fix_commits: [d7ac7e9ae2e9]
+        source: silent-fix         # «block IPv6 transition addresses in SSRF guard (GHSA-5xrj-892h-hqc3)»; GHSA в базе не найдена
+        class: ssrf
+        files: [rembg/commands/s_command.py]
+        mechanism: SSRF guard of /api/remove misses IPv6 transition addresses (6to4, NAT64, IPv4-mapped) reaching internal hosts

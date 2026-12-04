@@ -317,6 +317,21 @@ def cmd_rescan(args):
     cmd_score(args)
 
 
+def cmd_silent(args):
+    """Кандидаты в тихие фиксы по целям (только gh api)."""
+    from . import silent
+    targets, _ = select_targets(args.targets, None)
+    res = {}
+    for t in targets:
+        c = silent.candidates(t)
+        res[t["id"]] = c
+        print(f"== {t['id']}: {len(c)} кандидатов")
+        for x in c:
+            print(f"  {'*' if x['strong'] else ' '} {x['sha']} {x['date']} {x['message'][:90]}  [{', '.join(x['code_files'][:3])}]")
+    if args.out:
+        _dump(Path(args.out), res)
+
+
 def cmd_score(args):
     run_root = RUNS / args.run
     from .config import load_pool
@@ -377,6 +392,10 @@ def main(argv=None):
     s = sub.add_parser("score")
     s.add_argument("--run", required=True)
     s.set_defaults(func=cmd_score)
+    sf = sub.add_parser("silent-fixes", help="кандидаты в тихие фиксы после vuln_commit (только gh api)")
+    sf.add_argument("--targets", required=True)
+    sf.add_argument("--out")
+    sf.set_defaults(func=cmd_silent)
     rs = sub.add_parser("rescan")
     rs.add_argument("--run", required=True)
     rs.set_defaults(func=cmd_rescan)
