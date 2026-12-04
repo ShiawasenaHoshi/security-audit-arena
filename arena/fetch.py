@@ -105,24 +105,42 @@ def vendor_skill(src: dict) -> Path:
     return dest
 
 
-def fix_hunks(target: dict) -> dict[str, list[list[int]]]:
-    """Диапазоны строк старой (уязвимой) версии, затронутые фиксом vuln_commit..fixed_commit.
-    Кэшируется в snapshots/<id>-fix-hunks.json. Нужен для этапа 1 скоринга (в known[] строк нет)."""
-    cache = SNAPSHOTS / f"{target['id']}-fix-hunks.json"
+def _old_ranges(patch: str) -> list[list[int]]:
+    ranges = []
+    for line in (patch or "").splitlines():
+        if line.startswith("@@"):
+            old = line.split()[1][1:]  # @@ -a,b +c,d @@
+            a, _, b = old.partition(",")
+            start, count = int(a), int(b or 1)
+            ranges.append([start, max(start, start + count - 1)])
+    return ranges
+
+
+def fix_hunks(target: dict) -> dict[str, dict[str, list[list[int]]]]:
+    """Для каждой GHSA из known[]: {файл: диапазоны строк старой версии}, затронутые её коммитами фикса
+    (fix_commits; дифф против первого родителя). Если fix_commits нет — дифф vuln_commit..fixed_commit.
+    Кэш: snapshots/<id>-<vuln12>-fix-hunks.json (ключ включает vuln_commit и список коммитов)."""
+    key = {k["ghsa"]: list(k.get("fix_commits") or []) for k in target.get("known", [])}
+    cache = SNAPSHOTS / f"{target['id']}-{str(target['vuln_commit'])[:12]}-fix-hunks.json"
     if cache.exists():
-        return json.loads(cache.read_text())
-    cmp = gh_json(f"repos/{target['repo']}/compare/{target['vuln_commit']}...{target['fixed_commit']}")
-    hunks: dict[str, list[list[int]]] = {}
-    for f in cmp.get("files", []):
-        ranges = []
-        for line in (f.get("patch") or "").splitlines():
-            if line.startswith("@@"):
-                # @@ -a,b +c,d @@
-                old = line.split()[1][1:]
-                a, _, b = old.partition(",")
-                start, count = int(a), int(b or 1)
-                ranges.append([start, max(start, start + count - 1)])
-        hunks[f["filename"]] = ranges
+        data = json.loads(cache.read_text())
+        if data.get("key") == key:
+            return data["hunks"]
+    repo, out = target["repo"], {}
+    for ghsa, commits in key.items():
+        files: dict[str, list[list[int]]] = {}
+        if commits:
+            for c in commits:
+                cm = gh_json(f"repos/{repo}/commits/{c}")
+                if len(cm.get("files", [])) >= 300:
+                    print(f"[warn] {ghsa}: коммит {c} затрагивает >=300 файлов, дифф может быть неполным")
+                for f in cm.get("files", []):
+                    files.setdefault(f["filename"], []).extend(_old_ranges(f.get("patch")))
+        else:
+            cmp = gh_json(f"repos/{repo}/compare/{target['vuln_commit']}...{target['fixed_commit']}")
+            for f in cmp.get("files", []):
+                files.setdefault(f["filename"], []).extend(_old_ranges(f.get("patch")))
+        out[ghsa] = files
     SNAPSHOTS.mkdir(exist_ok=True)
-    cache.write_text(json.dumps(hunks, indent=2))
-    return hunks
+    cache.write_text(json.dumps({"key": key, "hunks": out}, indent=2))
+    return out

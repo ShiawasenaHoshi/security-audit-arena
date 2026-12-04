@@ -1,0 +1,31 @@
+# Cloudflare security-audit-skill, профиль quick (одна волна охотников, один критик, один верификатор на кандидата).
+name: cloudflare-quick
+kind: agent
+skills:
+  - source: cloudflare/security-audit-skill
+    commit: c1c8a8c1471069fb0e188eeaff69b8e8db6564a8
+    paths: [skills/security-audit]
+expect_skills: [security-audit]
+normalizer: cloudflare      # переводит findings.json скилла (report-schema.json) в схему стенда
+prompt: |
+  Audit the codebase at {target} for security vulnerabilities using the security-audit skill's
+  audit workflow with the quick profile, and write its report artifacts. This is a
+  non-interactive run: do not ask questions, use the settings below.
+
+  - Target: {target} (snapshot without VCS metadata).
+  - Repo name: target
+  - Output directory: {out}/security-audit (already selected; it is outside the target).
+  - Profile: quick. Scope: the whole target. Budget: unset.
+  - {arm_note}
+
+  {env_note}
+arm_notes:
+  docker: >-
+    The container is the sandbox for target-controlled execution: no external network,
+    read-only target, writable {scratch} and {out} only, CPU/memory/process limits set by the harness.
+    Run the validators with node (validate-findings.cjs, validate-coverage-ledger.cjs from the skill directory).
+  host: >-
+    Shell, network and code execution are unavailable in this environment. Do not
+    execute target code; treat any check that needs execution as needs_validation.
+    The validators (validate-*.cjs) cannot be run: check the files against
+    report-schema.json by reading it, and record that the validators were not run.

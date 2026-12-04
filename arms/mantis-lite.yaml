@@ -12,12 +12,13 @@ skills:
       - skills/mantis-review
     extra_files: [schema.json]   # схема находок; кладётся рядом в {out}/mantis/schema.json
 expect_skills: [mantis-threat-model, mantis-plan, mantis-researcher, mantis-critic, mantis-review]
+state_dir: mantis           # папка состояния Mantis внутри {out}
 normalizer: mantis          # переводит workspace/findings/*.json (schema.json Mantis) в схему стенда
 prompt: |
   Perform one security review pass of the codebase at {target} with the Mantis skills.
   This is a non-interactive run: do not ask questions.
 
-  - Code root: {target} (read-only snapshot, no VCS metadata; snapshot id: {commit}).
+  - Code root: {target} (read-only snapshot, no VCS metadata; snapshot id: target).
   - State root: {out}/mantis — pass it as --state_root; all workspace/ paths live there.
     The Mantis findings schema is at {out}/mantis/schema.json.
   - Run the skills in this order, each to completion:
@@ -29,7 +30,15 @@ prompt: |
     4. mantis-critic
     5. mantis-review
   - Single pass: pass_number is 1.
-  - Shell, network and code execution are unavailable. Where a skill says to run a
+  - {arm_note}
+  - Final findings must stay in workspace/findings/*.json following the Mantis schema.
+
+  {env_note}
+arm_notes:
+  docker: >-
+    Where a skill says to run a command or helper script, run it in the shell. The container is
+    the sandbox (no external network); use {scratch} for shadow copies and builds.
+  host: >-
+    Shell, network and code execution are unavailable. Where a skill says to run a
     command or helper script, do the equivalent with the Read/Grep/Glob/Write/Edit tools,
     or skip the step and note it. Do not execute target code.
-  - Final findings must stay in workspace/findings/*.json following the Mantis schema.

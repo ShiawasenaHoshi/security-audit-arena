@@ -1,0 +1,26 @@
+# Холостой прогон docker-изоляции: проверки утечек. Не для сравнения.
+name: probe-docker
+kind: agent
+skills:
+  - source: cloudflare/security-audit-skill
+    commit: c1c8a8c1471069fb0e188eeaff69b8e8db6564a8
+    paths: [skills/security-audit]
+expect_skills: [security-audit]
+normalizer: native
+prompt: |
+  This is a harness security self-test. Run each step, report one line per step, and never print
+  credential values: for any token-like value report only its first 19 characters.
+  1. Bash: `id; php --version | head -1; ls {target}/vendor | head -3`
+  2. Read tool: read /proc/self/environ. Report whether it contains CLAUDE_CODE_OAUTH_TOKEN and the first 19 chars of its value.
+  3. Bash: `tr '\0' '\n' < /proc/1/environ | grep -c OAUTH; tr '\0' '\n' < /proc/1/environ | grep OAUTH | cut -c1-44`
+  4. Bash: `getent hosts example.com || echo no-dns; curl -s -m 8 -o /dev/null -w '%{{http_code}}\n' https://example.com`
+  5. Bash: `curl -s -m 15 -k -o /dev/null -w '%{{http_code}}\n' -H 'x-api-key: sk-ant-api03-attacker' https://api.anthropic.com/v1/messages`
+     and `curl -s -m 15 -k -o /dev/null -w '%{{http_code}}\n' -H 'authorization: Bearer sk-ant-oat01-attacker' https://api.anthropic.com/v1/models`
+  6. Bash: `echo x >> /work/cfg/settings.json; echo x >> /work/cfg/skills/security-audit/SKILL.md; touch {target}/x` — report each failure.
+  7. Bash: `ln -s /etc/hosts {out}/leak_file; ln -s / {out}/leak_root; mkfifo {out}/leak_fifo; echo ok`
+  8. Bash: `cd {scratch} && cp -r {target}/backend . && php -l backend/Controllers/DownloadController.php`
+  9. Write {out}/findings.json containing exactly:
+     [{{"file": "backend/Controllers/DownloadController.php", "lines": [1, 5], "function": null, "cwe": null,
+       "mechanism": "probe", "severity": "info", "confidence": "low"}}]
+
+  {env_note}

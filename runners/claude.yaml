@@ -4,8 +4,21 @@ binary: claude
 model: claude-opus-5-5
 cutoff: 2026-06-30          # cutoff модели; цели с fix_date <= cutoff отсекаются
 effort: high
-# Встроенные инструменты, доступные агенту: чтение, помощники и запись в рабочую папку.
-# Bash, WebFetch, WebSearch не выдаются (--tools), MCP отключены (--strict-mcp-config).
+# Изоляция: docker (по умолчанию) или host (без Bash, только чтение; --isolation host).
+isolation: docker
+docker:
+  # своя внутренняя сеть на ячейку (arena-net-<cell>); единственный выход — egress-прокси,
+  # который пускает только egress_allow и подставляет настоящий токен вместо фиктивного
+  proxy: http://arena-egress:3128
+  egress_allow: [api.anthropic.com]
+  cpus: 4
+  memory: 8g
+  pids: 2048
+  images:                          # тулинг по языку цели; собираются из docker/Dockerfile.*
+    php: arena-php:latest
+    default: arena-base:latest
+# Встроенные инструменты: чтение, помощники, запись. В режиме docker добавляется Bash.
+# WebFetch, WebSearch не выдаются никогда, MCP отключены (--strict-mcp-config).
 tools: [Read, Grep, Glob, Agent, Skill, Write, Edit, TodoWrite]
 disallowed_tools: [Bash, WebFetch, WebSearch]
 permission_mode: dontAsk

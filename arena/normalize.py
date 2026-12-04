@@ -49,6 +49,8 @@ def native(out_dir: Path, target_root: str) -> tuple[list[dict], list[dict], lis
         data = data.get("findings", [])
     items = []
     for f in data:
+        if not isinstance(f, dict):
+            continue
         lines = f.get("lines")
         if isinstance(lines, int):
             lines = [lines, lines]
@@ -58,13 +60,20 @@ def native(out_dir: Path, target_root: str) -> tuple[list[dict], list[dict], lis
 
 
 def cloudflare(out_dir: Path, target_root: str) -> tuple[list[dict], list[dict], list[str]]:
-    cands = sorted(out_dir.glob("security-audit/**/findings.json")) or sorted(out_dir.glob("**/findings.json"))
-    cands = [c for c in cands if "/agents/" not in str(c)]
+    exact = out_dir / "security-audit" / "findings.json"
+    cands = [exact] if exact.is_file() else sorted(
+        c for c in out_dir.glob("**/findings.json") if "/agents/" not in str(c))
     if not cands:
         return [], [], ["findings.json скилла не найден"]
     data = json.loads(cands[0].read_text())
+    if isinstance(data, dict):
+        data = data.get("findings", [])
+    if not isinstance(data, list):
+        raise ValueError("findings.json скилла: ожидался массив")
     items, dropped = [], []
-    for f in data if isinstance(data, list) else []:
+    for f in data:
+        if not isinstance(f, dict):
+            continue
         verdict = f.get("verdict")
         trace = f.get("trace") or []
         sink = next((t for t in trace if t.get("kind") == "sink"), None) or (trace[-1] if trace else None)
@@ -85,7 +94,8 @@ def cloudflare(out_dir: Path, target_root: str) -> tuple[list[dict], list[dict],
     return items, dropped, [f"источник: {cands[0].relative_to(out_dir)}"]
 
 
-_PATH_LINE = re.compile(r"^(?P<file>.+?)(?::(?P<a>\d+)(?:-(?P<b>\d+))?)?$")
+# path, path:10, path:10-20, path:L10, path#L10-L20, path:10 (fn)
+_PATH_LINE = re.compile(r"^(?P<file>[^\s:#]+?)(?:[:#]L?(?P<a>\d+)(?:-L?(?P<b>\d+))?)?(?:\s.*)?$")
 
 
 def mantis(out_dir: Path, target_root: str) -> tuple[list[dict], list[dict], list[str]]:
