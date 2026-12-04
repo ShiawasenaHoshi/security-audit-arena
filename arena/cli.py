@@ -39,6 +39,7 @@ def _dump(path: Path, obj):
 
 
 TOOLCHAIN = {"php": "php 8.2 (cli, common extensions), composer, python3, node 22, git, ripgrep, jq, sqlite3, gcc/make",
+             "go": "go 1.26.5 (GOFLAGS=-mod=vendor, offline), python3, node 22, git, ripgrep, jq, sqlite3, gcc/make",
              None: "python3, node 22, git, ripgrep, jq, sqlite3, gcc/make"}
 
 
@@ -273,7 +274,7 @@ def cmd_run(args):
             sys.exit(f"нет адаптера для раннера {r['name']}")
     run_root = RUNS / (args.run_id or _now_id())
     run_root.mkdir(parents=True, exist_ok=True)
-    _dump(run_root / "run.json", {"targets": [t["id"] for t in targets], "runners": [r["name"] for r in runners],
+    _dump(run_root / f"run-{_now_id()}.json", {"targets": [t["id"] for t in targets], "runners": [r["name"] for r in runners],
                                   "arms": [a["name"] for a in arms], "repeats": args.repeats,
                                   "fresh_after": str(fresh), "dropped": dropped,
                                   "model_override": args.model, "isolation": args.isolation})
@@ -293,7 +294,7 @@ def cmd_run(args):
     signal.signal(signal.SIGINT, lambda *a: (_kill_active(), sys.exit(130)))
     signal.signal(signal.SIGTERM, lambda *a: (_kill_active(), sys.exit(143)))
     jobs = [dict(target=t, arm=a, runner=r, rep=k, run_root=run_root, args=args)
-            for k in range(1, args.repeats + 1) for t in targets for r in runners for a in arms]
+            for k in range(args.rep_from, args.rep_from + args.repeats) for t in targets for r in runners for a in arms]
     with ThreadPoolExecutor(max_workers=args.parallel) as ex:
         list(ex.map(run_one, jobs))
     print(f"run: {run_root.relative_to(ROOT)}")
@@ -380,6 +381,7 @@ def main(argv=None):
     r.add_argument("--runners", default="claude")
     r.add_argument("--arms", required=True)
     r.add_argument("--repeats", type=int, default=3)
+    r.add_argument("--rep-from", type=int, default=1, help="номер первого повтора (для дозапуска r2, r3…)")
     r.add_argument("--fresh-after", help="YYYY-MM-DD; по умолчанию cutoff раннера")
     r.add_argument("--parallel", type=int, default=1)
     r.add_argument("--run-id")

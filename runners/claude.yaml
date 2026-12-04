@@ -16,6 +16,7 @@ docker:
   pids: 2048
   images:                          # тулинг по языку цели; собираются из docker/Dockerfile.*
     php: arena-php:latest
+    go: arena-go:latest
     default: arena-base:latest
 # Встроенные инструменты: чтение, помощники, запись. В режиме docker добавляется Bash.
 # WebFetch, WebSearch не выдаются никогда, MCP отключены (--strict-mcp-config).

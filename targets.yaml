@@ -19,6 +19,7 @@ targets:
   - id: tastyigniter-payregister
     repo: tastyigniter/ti-ext-payregister
     language: php
+    deps: false   # расширение TastyIgniter: composer потянул бы ядро на Laravel; без него код всё равно не запустить
     loc: ~13k
     vuln_commit: 2003648f679b
     fixed_commit: 14fa38d24fde

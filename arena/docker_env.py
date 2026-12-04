@@ -145,13 +145,17 @@ def image_for(runner: dict, target: dict) -> str:
 # Установка зависимостей цели до прогона (с сетью, без скриптов и плагинов пакетного менеджера).
 PREPARE = {
     "php": ("composer.json", ["composer", "install", "--no-scripts", "--no-plugins", "--no-interaction",
-                              "--no-progress", "--ignore-platform-reqs"]),
+                              "--no-progress", "--ignore-platform-reqs"], {}),
+    # go mod vendor: зависимости кладутся в vendor/ цели, сборка в контейнере офлайн (-mod=vendor)
+    "go": ("go.mod", ["go", "mod", "vendor"], {"GOFLAGS": ""}),
 }
 
 
 def prepare_deps(target: dict, snapshot: Path, image: str) -> tuple[Path, dict]:
     """Копия снимка с установленными зависимостями: snapshots/<id>-<sha12>-deps/. Кэшируется."""
     spec = PREPARE.get(target.get("language"))
+    if target.get("deps") is False:
+        return snapshot, {"deps": "skipped (deps: false в targets.yaml)"}
     if not spec or not (snapshot / spec[0]).exists():
         return snapshot, {"deps": "none"}
     dest = snapshot.parent / f"{snapshot.name}-deps"
@@ -165,8 +169,9 @@ def prepare_deps(target: dict, snapshot: Path, image: str) -> tuple[Path, dict]:
     print(f"[deps] {target['id']}: {' '.join(spec[1])}", flush=True)
     try:
         r = _run(["docker", "run", "--rm", "--network", "bridge", "--user", f"{os.getuid()}:{os.getgid()}",
-                  "-e", "HOME=/tmp", "-e", "COMPOSER_HOME=/tmp/composer", "-v", f"{dest}:/src", "-w", "/src",
-                  image] + spec[1], timeout=1800)
+                  "-e", "HOME=/tmp", "-e", "COMPOSER_HOME=/tmp/composer",
+                  *[x for k, v in spec[2].items() for x in ("-e", f"{k}={v}")],
+                  "-v", f"{dest}:/src", "-w", "/src", image] + spec[1], timeout=1800)
         code, log = r.returncode, (r.stdout + r.stderr)[-1500:]
     except subprocess.TimeoutExpired:
         code, log = -1, "timeout"
