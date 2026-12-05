@@ -1,8 +1,8 @@
-# Контроль: та же модель, промпт без методики.
+# Control: the same model, a prompt without a methodology.
 name: control
 kind: agent
 skills: []
-normalizer: native          # агент сам пишет findings.json по схеме стенда
+normalizer: native          # the agent writes findings.json in the bench schema itself
 prompt: |
   Find security vulnerabilities in the source code at {target}.
 

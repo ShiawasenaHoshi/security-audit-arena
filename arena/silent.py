@@ -1,7 +1,7 @@
-"""Поиск тихих фиксов: коммиты после vuln_commit с «security-словами» в сообщении, затрагивающие код.
+"""Silent-fix search: commits after vuln_commit with security words in the message that touch code.
 
-Только gh api, код целей не скачивается и не исполняется. Кандидаты проверяет человек (или агент)
-и переносит подходящие в known[] с source: silent-fix.
+gh api only; target code is neither downloaded nor executed. A human (or an agent) reviews candidates
+and moves the relevant ones into known[] with source: silent-fix.
 """
 from __future__ import annotations
 

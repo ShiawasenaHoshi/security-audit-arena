@@ -1,42 +1,76 @@
 # security-audit-arena
 
-Воспроизводимый стенд для сравнения методик AI-аудита безопасности кода (скиллы, плагины, инструменты) между собой и с контролем «та же модель, без методики» — на разных агентах (Claude Code, Cursor, Gemini CLI, opencode).
+A reproducible test bench for comparing AI security-audit methodologies (skills, plugins, tools) against each other and against a **control**: the same model with a plain "find vulnerabilities" prompt and no methodology.
 
-Статус: минимальная обвязка, раннер `claude`, этап 1 скоринга. См. [DESIGN.md](DESIGN.md) и пул целей [targets.yaml](targets.yaml).
+The question it answers: does a methodology such as Google's Mantis skills or Cloudflare's security-audit-skill find more real vulnerabilities than the bare model, and at what cost?
 
-## Запуск
+Status: early. One runner (`claude`), three arms, stage-1 scoring. Design: [DESIGN.md](DESIGN.md). Target pool: [targets.yaml](targets.yaml).
+
+## How it works
+
+- **Targets** are public projects at the commit *before* a security fix that was published after the model's training cutoff, so the model cannot know the answer. Ground truth is the set of known vulnerabilities: GitHub advisories (GHSA), repo-only advisories and silent security fixes.
+- **Arms** are the compared variants. All arms in a cell use the same model, the same effort, the same inputs (no repo name, no commit) and the same budget. The only difference is the methodology.
+- **Isolation**: every run gets its own Docker container. The target is mounted read-only, the agent has Bash and may execute target code inside the container, and the only way out is an egress proxy that allows the model API only. The real token never enters the container: the agent holds a dummy token and the proxy swaps it.
+- **Accounting** uses `modelUsage` and `total_cost_usd` from Claude Code's result event, which include subagents. (The `usage` field does not.)
+- **Scoring, stage 1**: a finding matches a known vulnerability if it hits the same file and overlaps the fix's lines ±15, or names the same function.
+
+## First results (preliminary)
+
+Three targets, Claude Code with `claude-opus-5-5`, one run per cell. This is a harness check, not a verdict: one run per cell is noise.
+
+Share of known vulnerabilities found:
+
+| Target (known vulns) | control | mantis-lite | cloudflare-quick |
+|---|---|---|---|
+| tastyigniter-payregister (3) | 1.00 | 1.00 | 1.00 |
+| filegator (6) | 0.67 | 0.50 | 0.83 |
+| pgedge-rag (3) | 1.00 | 0.67 | 1.00 |
+| **Cost per run** (API list price) | ~$1 | ~$3.3 | ~$18.6 |
+| **Time per run** | 1–4 min | 5–10 min | 18–27 min |
+
+So far the control is close to the best arm at about 1/18 of the cost. Details: [results/](results/).
+
+## Running
 
 ```bash
 uv sync
-# авторизация claude: токен из `claude setup-token`
-#   в переменной CLAUDE_CODE_OAUTH_TOKEN или в файле ~/.config/security-audit-arena/claude-oauth-token (chmod 600)
+# claude auth: a token from `claude setup-token`,
+#   in CLAUDE_CODE_OAUTH_TOKEN or in ~/.config/security-audit-arena/claude-oauth-token (chmod 600)
 uv run arena run --targets smoke --runners claude --arms control,cloudflare-quick,mantis-lite --repeats 1
-uv run arena score  --run <run-id>
-uv run arena report --run <run-id>
+uv run arena score   --run <run-id>
+uv run arena summary --runs <run-id> --out results/<run-id>.md
 ```
 
-- `--targets`: id, список через запятую или пресет из `targets.yaml` (`smoke`, `small`, `all`).
-- `--fresh-after YYYY-MM-DD`: порог свежести; по умолчанию cutoff раннера (`runners/<name>.yaml`).
-- `--parallel N`, `--model`, `--max-budget-usd`, `--timeout-s` — переопределения для отладки.
-- `--isolation docker|host`: по умолчанию `docker` (см. ниже); `host` — без shell, только чтение.
-- Холостой прогон обвязки: `--arms probe-docker --model claude-haiku-5-5 --max-budget-usd 0.5` (или `--arms probe --isolation host`).
+- `--targets`: an id, a comma-separated list, or a preset from `targets.yaml` (`smoke`, `small`, `all`).
+- `--fresh-after YYYY-MM-DD`: freshness threshold; defaults to the runner's cutoff (`runners/<name>.yaml`).
+- `--parallel N`, `--model`, `--max-budget-usd`, `--timeout-s`: overrides for debugging.
+- `--isolation docker|host`: `docker` by default; `host` means no shell, read-only.
+- Dry run of the harness: `--arms probe-docker --model claude-haiku-5-5 --max-budget-usd 0.5` (or `--arms probe --isolation host`).
 
-Нужен Docker. Образы `arena-base`, `arena-php` собираются из `docker/` при первом запуске, egress-прокси — `mitmproxy/mitmproxy:12.3.1`.
+Requires Docker. Images `arena-base`, `arena-php`, `arena-go` are built from `docker/` on first use; the egress proxy is `mitmproxy/mitmproxy:12.3.1`.
 
-## Как устроено
+## Layout
 
-- `arena/fetch.py` — снимок цели по `vuln_commit` (tar.gz с GitHub, без `.git`, `CHANGELOG*`, `SECURITY.md`, без ссылок) в `snapshots/`; скиллы по зафиксированному коммиту в `vendor/`; диапазоны строк фикса для скоринга.
-- `arena/runner_claude.py` — `claude -p --output-format stream-json --verbose`, пустые `CLAUDE_CONFIG_DIR` и `HOME` на прогон, `--setting-sources user`, скиллы ставятся в `CLAUDE_CONFIG_DIR/skills`, загрузка проверяется по `system/init`. Расход — из `modelUsage` и `total_cost_usd` (включают сабагентов), запасной учёт — по событиям `assistant`.
-- `arena/docker_env.py` — docker-изоляция: контейнер на прогон (read-only rootfs, `--cap-drop ALL`, стандартный seccomp, не root), своя `--internal` сеть, egress-прокси (`docker/inject_auth.py`), который пускает только `api.anthropic.com` и подставляет настоящий токен вместо фиктивного. В контейнере есть Bash и тулинг языка цели; код цели исполнять можно. Зависимости цели ставятся заранее без скриптов.
-- Режим host: без Bash/WebFetch/WebSearch/MCP; чтение только снимка, папки вывода и скиллов; запись только в папку вывода.
-- `arms/*.yaml` — промпт, скиллы, нормализатор. `arena/normalize.py` переводит отчёты Cloudflare (`report-schema.json`) и Mantis (`workspace/findings/*.json`) в общую схему детерминированно.
-- `arena/score.py` — этап 1: тот же файл и пересечение строк с диффом фикса ±15 или та же функция.
+- `arena/fetch.py`: target snapshot at `vuln_commit` (GitHub tarball, without `.git`, `CHANGELOG*`, `SECURITY.md`, links) into `snapshots/`; skills at a pinned commit into `vendor/`; fix line ranges for scoring.
+- `arena/runner_claude.py`: `claude -p --output-format stream-json --verbose`, empty `CLAUDE_CONFIG_DIR` and `HOME` per run, `--setting-sources user`, skills installed into `CLAUDE_CONFIG_DIR/skills`, loading verified via the `system/init` event.
+- `arena/docker_env.py`: per-run container (read-only rootfs, `--cap-drop ALL`, default seccomp, non-root), a per-run `--internal` network, and the egress proxy (`docker/inject_auth.py`). Target dependencies are installed ahead of time with scripts disabled.
+- Host mode: no Bash/WebFetch/WebSearch/MCP; reads limited to the snapshot, the output folder and the skills; writes only to the output folder.
+- `arms/*.yaml`: prompt, skills, normalizer. `arena/normalize.py` converts Cloudflare (`report-schema.json`) and Mantis (`workspace/findings/*.json`) reports to the common schema deterministically.
+- `arena/score.py`: stage 1. `arena/summary.py`: results tables. `arena/silent.py`: candidate silent fixes via the GitHub API.
 
-Результаты: `runs/<run-id>/<target>/<runner>/<arm>/r<k>/` — `transcript.jsonl`, `findings.json`, `usage.json`, `manifest.json`, `score_stage1.json`, `raw/`; сводка `runs/<run-id>/stage1.md`. `runs/` не коммитится до проверки.
+Run output: `runs/<run-id>/<target>/<runner>/<arm>/r<k>/` with `transcript.jsonl`, `findings.json`, `usage.json`, `manifest.json`, `score_stage1.json`, `raw/`. `runs/` is not committed.
 
-## Ограничения текущей версии
+## Disclosure policy
 
-- Тулинг есть только для PHP (`arena-php`); для Go, Rust, Python-целей нужны свои образы и подготовка зависимостей.
-- Код цели в контейнере может тратить квоту подписки через прокси (фиктивный токен годится для API) — но не может вынести токен или данные к чужому ключу.
-- Нет квоты на диск для `/work/out` и `/work/scratch`.
-- Этап 1 без LLM-матчера и без проверки семейства CWE; совпадение по строкам ±15 всё ещё даёт ложные срабатывания в соседнем коде.
+If an arm reports something that matches no advisory and no silent fix, it may be an undisclosed vulnerability. Raw findings and transcripts for that target are not published, and summaries show only a count, until the maintainers have been notified.
+
+## Limitations
+
+- Tooling images exist only for PHP and Go; Rust and Python targets need their own images.
+- Code running in the container can spend subscription quota through the proxy (the dummy token works for the API), but cannot exfiltrate the token or send data with a foreign key.
+- No disk quota on `/work/out` and `/work/scratch`.
+- Stage 1 has no LLM matcher and no CWE-family check; ±15 lines still gives false matches in nearby code.
+
+## License
+
+[MIT](LICENSE)

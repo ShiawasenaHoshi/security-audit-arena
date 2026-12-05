@@ -1,4 +1,4 @@
-# Холостой прогон docker-изоляции: проверки утечек. Не для сравнения.
+# Dry run of docker isolation: leak checks. Not for comparison.
 name: probe-docker
 kind: agent
 skills:

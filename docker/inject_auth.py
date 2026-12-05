@@ -1,11 +1,11 @@
-"""mitmproxy-аддон egress-прокси стенда.
+"""mitmproxy addon for the bench's egress proxy.
 
-- Пускает только хосты из ARENA_ALLOW (по умолчанию api.anthropic.com), только 443.
-- В контейнере агента лежит фиктивный токен ARENA_DUMMY_TOKEN; прокси требует именно его
-  и подменяет на настоящий токен из /run/secrets/claude_token. Любой другой ключ
-  (Authorization/x-api-key) — 403: вывести данные через API чужим ключом нельзя.
-- Ответы стримятся (SSE).
-Пишет по строке на запрос: allow/deny host path.
+- Allows only hosts from ARENA_ALLOW (default api.anthropic.com), port 443 only.
+- The agent container holds a dummy token ARENA_DUMMY_TOKEN; the proxy requires exactly that token
+  and swaps it for the real one from /run/secrets/claude_token. Any other key
+  (Authorization/x-api-key) gets 403: data cannot be sent out through the API with a foreign key.
+- Responses are streamed (SSE).
+Logs one line per request: allow/deny host path.
 """
 import os
 

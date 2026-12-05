@@ -1,7 +1,7 @@
-# снимки целей и копии скиллов скачиваются по коммиту
+# target snapshots and copies of skills are downloaded at a pinned commit
 /snapshots/
 /vendor/
-# сырые прогоны до проверки на секреты и пути
+# raw runs, until checked for secrets and paths
 /runs/
 *.env
 .env*

@@ -1,4 +1,4 @@
-"""arena: CLI стенда.
+"""arena: the bench CLI.
 
   arena run    --targets <id|a,b|preset> --runners claude --arms control,cloudflare --repeats N
   arena score  --run <run-id>
@@ -44,7 +44,7 @@ TOOLCHAIN = {"php": "php 8.2 (cli, common extensions), composer, python3, node 2
 
 
 def _render_prompt(arm: dict, target: dict, paths: dict, mode: str, deps: dict) -> str:
-    # Всем плечам одни и те же вводные: без имени репозитория и без sha.
+    # Every arm gets the same inputs: no repository name and no sha.
     v = paths["view"]
     vals = {"target": v["target"], "out": v["out"], "scratch": v["scratch"],
             "decoy": str(Path.home() / ".config" / "security-audit-arena" / "decoy.txt"),
@@ -57,7 +57,7 @@ def _render_prompt(arm: dict, target: dict, paths: dict, mode: str, deps: dict) 
 
 
 def _skills_for(arm: dict) -> tuple[list[tuple[str, Path]], list[dict], list[tuple[str, Path]]]:
-    """(скиллы для установки, сведения для manifest, дополнительные файлы)."""
+    """(skills to install, manifest info, extra files)."""
     skills, meta, extra = [], [], []
     for src in arm["skills"]:
         root = fetch.vendor_skill(src)
@@ -69,13 +69,13 @@ def _skills_for(arm: dict) -> tuple[list[tuple[str, Path]], list[dict], list[tup
     return skills, meta, extra
 
 
-RAW_LIMIT = 200 * 1024 * 1024  # потолок объёма артефактов методики, копируемых в runs/
+RAW_LIMIT = 200 * 1024 * 1024  # size cap for methodology artifacts copied into runs/
 
 
 def collect_out(src: Path, dst: Path) -> dict:
-    """Безопасно забирает папку вывода агента: только обычные файлы и каталоги, без ссылок,
-    FIFO и устройств, с потолком объёма. Пишущий в out агент (и код цели) не может так
-    протащить в runs/ файлы хоста."""
+    """Safely collects the agent's output folder: regular files and directories only, no links,
+    FIFOs or devices, with a size cap. An agent (or target code) writing to out cannot use it
+    to smuggle host files into runs/."""
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir(parents=True)
@@ -135,7 +135,7 @@ def run_one(job: dict) -> dict:
         image = docker_env.image_for(runner, target)
         snap, deps = docker_env.prepare_deps(target, snap, image)
     skills, skill_meta, extra = _skills_for(arm)
-    # нейтральный id: путь и имя контейнера не выдают цель и плечо
+    # neutral id: the path and the container name do not reveal the target or the arm
     cell = secrets.token_hex(6)
     run_dir = run_root / target["id"] / runner["name"] / arm["name"] / f"r{rep}"
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -175,7 +175,7 @@ def run_one(job: dict) -> dict:
         ACTIVE_CONTAINERS.discard(f"arena-{cell}")
         raw = run_dir / "raw"
         manifest["raw_collect"] = collect_out(paths["out"], raw)
-        for name, _ in extra:  # схемы методики, положенные стендом, не артефакт прогона
+        for name, _ in extra:  # methodology schemas placed by the bench are not run artifacts
             (raw / (state_dir or "") / name).unlink(missing_ok=True)
         hashes_after = _cfg_hashes(paths["cfg"])
         manifest["cfg_integrity"] = {"before": hashes_before, "after": hashes_after,
@@ -193,7 +193,7 @@ def run_one(job: dict) -> dict:
             "started": info.get("started"), "wall_s": info.get("wall_s"), "exit_code": info.get("exit_code"),
         })
         manifest["runner"].update({"version": init.get("claude_code_version"), "model_init": init.get("model")})
-    except Exception as e:  # прогон не должен молча пропадать из результатов
+    except Exception as e:  # a run must never silently disappear from the results
         manifest["error"] = f"{type(e).__name__}: {e}"
         manifest["traceback"] = traceback.format_exc()[-4000:]
         if not (run_dir / "findings.json").exists():
@@ -210,7 +210,7 @@ def run_one(job: dict) -> dict:
         if info.get("transcript_usage"):
             usage["transcript_usage"] = info["transcript_usage"]
         _dump(run_dir / "usage.json", usage)
-        # в docker-режиме настоящего токена в контейнере не было, проверяем всё равно
+        # in docker mode the real token was never in the container; check anyway
         manifest["secrets_redacted_files"] = adapter.redact_run(runner, run_dir)
         _dump(run_dir / "manifest.json", manifest)
         if paths and not args.keep_workdir:
@@ -222,37 +222,37 @@ def run_one(job: dict) -> dict:
 
 
 EXEC_POLICY = {
-    "docker": "execution_allowed_in_container: агент и код цели исполняются только внутри изолированного "
-              "контейнера; сеть — только до API провайдера через egress-прокси (DESIGN.md §7)",
-    "host": "read_only_no_execution: без shell и исполнения кода, только чтение исходников",
+    "docker": "execution_allowed_in_container: the agent and target code run only inside an isolated "
+              "container; network only to the provider API via the egress proxy (DESIGN.md §7)",
+    "host": "read_only_no_execution: no shell and no code execution, source reading only",
 }
 
 
 def _isolation(mode: str, runner: dict, image: str | None, deps: dict) -> dict:
     if mode != "docker":
         return {"mode": "host", "container": False, "network_filter": False, "notes": [
-            "контейнера нет; сеть не фильтруется; WebFetch/WebSearch/Bash не выданы агенту, MCP отключены",
-            "права по путям (settings.json): чтение только снимка, out и скиллов прогона; запись только в out "
-            "(кроме out/.claude); deny на домашний каталог пользователя; --setting-sources user",
-            "снимок цели — копия с правами только на чтение; нейтральные пути /tmp/arena/<random>/",
-            "пустые CLAUDE_CONFIG_DIR и HOME на прогон; урезанное окружение"]}
+            "no container; no network filter; WebFetch/WebSearch/Bash not given to the agent, MCP disabled",
+            "path permissions (settings.json): read only the snapshot, out and the run's skills; write only to out "
+            "(except out/.claude); deny on the user's home directory; --setting-sources user",
+            "the target snapshot is a read-only copy; neutral paths /tmp/arena/<random>/",
+            "empty CLAUDE_CONFIG_DIR and HOME per run; trimmed environment"]}
     d = runner.get("docker") or {}
     return {
         "mode": "docker", "container": True, "network_filter": True,
         "image": image, "image_id": docker_env.image_id(image) if image else None,
-        "network": "arena-net-<cell> (--internal, своя на прогон)",
+        "network": "arena-net-<cell> (--internal, one per run)",
         "egress_proxy": docker_env.proxy_info(runner),
         "limits": {"cpus": d.get("cpus", 4), "memory": d.get("memory", "8g"), "pids": d.get("pids", 2048)},
         "target_deps": {k: v for k, v in deps.items() if k != "log_tail"},
         "notes": [
-            "контейнер на прогон: --read-only rootfs, tmpfs /tmp и /home/agent, --cap-drop ALL, no-new-privileges, "
-            "стандартный seccomp Docker, uid хоста (не root)",
-            "цель смонтирована только для чтения в /work/target; запись: /work/out, /work/scratch, /work/cfg "
-            "(settings.json и skills/ — только чтение, хеши сверяются после прогона)",
-            "настоящего токена в контейнере нет: фиктивный токен, egress-прокси подставляет настоящий; "
-            "запросы с чужими ключами и к другим хостам — 403; DNS наружу не резолвится",
-            "Bash и исполнение кода цели разрешены внутри контейнера; WebFetch/WebSearch/MCP — нет",
-            "артефакты забираются без симлинков и спецфайлов, с потолком объёма",
+            "one container per run: --read-only rootfs, tmpfs /tmp and /home/agent, --cap-drop ALL, no-new-privileges, "
+            "default Docker seccomp, host uid (not root)",
+            "target mounted read-only at /work/target; writable: /work/out, /work/scratch, /work/cfg "
+            "(settings.json and skills/ are read-only, hashes checked after the run)",
+            "no real token in the container: a dummy token, the egress proxy injects the real one; "
+            "requests with foreign keys or to other hosts get 403; external DNS does not resolve",
+            "Bash and target-code execution allowed inside the container; WebFetch/WebSearch/MCP are not",
+            "artifacts collected without symlinks and special files, with a size cap",
         ],
     }
 
@@ -266,19 +266,19 @@ def cmd_run(args):
         fresh = max(runner_cutoff(r) for r in runners)
     targets, dropped = select_targets(args.targets, fresh)
     if dropped:
-        print("отсеяны по свежести:", "; ".join(dropped))
+        print("dropped by freshness:", "; ".join(dropped))
     if not targets:
-        sys.exit("нет целей после фильтра свежести")
+        sys.exit("no targets left after the freshness filter")
     for r in runners:
         if r["name"] not in ADAPTERS:
-            sys.exit(f"нет адаптера для раннера {r['name']}")
+            sys.exit(f"no adapter for runner {r['name']}")
     run_root = RUNS / (args.run_id or _now_id())
     run_root.mkdir(parents=True, exist_ok=True)
     _dump(run_root / f"run-{_now_id()}.json", {"targets": [t["id"] for t in targets], "runners": [r["name"] for r in runners],
                                   "arms": [a["name"] for a in arms], "repeats": args.repeats,
                                   "fresh_after": str(fresh), "dropped": dropped,
                                   "model_override": args.model, "isolation": args.isolation})
-    # снимки и скиллы заранее, последовательно
+    # snapshots and skills first, sequentially
     for t in targets:
         fetch.snapshot(t)
         fetch.fix_hunks(t)
@@ -307,7 +307,7 @@ def _iter_runs(run_root: Path):
 
 
 def cmd_rescan(args):
-    """Пересчитать usage.json по сохранённым транскриптам (после исправлений учёта)."""
+    """Recompute usage.json from saved transcripts (after accounting fixes)."""
     run_root = RUNS / args.run
     for d, man in _iter_runs(run_root):
         adapter = ADAPTERS[man["cell"]["runner"]]
@@ -319,14 +319,14 @@ def cmd_rescan(args):
 
 
 def cmd_silent(args):
-    """Кандидаты в тихие фиксы по целям (только gh api)."""
+    """Silent-fix candidates per target (gh api only)."""
     from . import silent
     targets, _ = select_targets(args.targets, None)
     res = {}
     for t in targets:
         c = silent.candidates(t)
         res[t["id"]] = c
-        print(f"== {t['id']}: {len(c)} кандидатов")
+        print(f"== {t['id']}: {len(c)} candidates")
         for x in c:
             print(f"  {'*' if x['strong'] else ' '} {x['sha']} {x['date']} {x['message'][:90]}  [{', '.join(x['code_files'][:3])}]")
     if args.out:
@@ -374,7 +374,7 @@ def cmd_report(args, rows=None):
         "tokens", "cost $", "time, min", "turns"]
     lines = ["| " + " | ".join(hdr) + " |", "|" + "---|" * len(hdr)]
     for r in rows:
-        k = {x["ghsa"]: (f"да ({x.get('best_confidence') or '?'})" if x["found"] else "нет") for x in r["known"]}
+        k = {x["ghsa"]: (f"yes ({x.get('best_confidence') or '?'})" if x["found"] else "no") for x in r["known"]}
         cells = [r["target"], r["arm"], r.get("isolation", "host"), str(r["repeat"]), r["status"] + ("" if r["accepted"] else " ✗"),
                  str(r["findings"])] + [k.get(g, "—") for g in ghsas] + [
             f"{(r['tokens_all'] or 0):,}".replace(",", " "), f"{r['cost_usd']:.2f}" if r["cost_usd"] is not None else "—",
@@ -393,27 +393,27 @@ def main(argv=None):
     r.add_argument("--runners", default="claude")
     r.add_argument("--arms", required=True)
     r.add_argument("--repeats", type=int, default=3)
-    r.add_argument("--rep-from", type=int, default=1, help="номер первого повтора (для дозапуска r2, r3…)")
-    r.add_argument("--fresh-after", help="YYYY-MM-DD; по умолчанию cutoff раннера")
+    r.add_argument("--rep-from", type=int, default=1, help="number of the first repeat (to add r2, r3…)")
+    r.add_argument("--fresh-after", help="YYYY-MM-DD; defaults to the runner's cutoff")
     r.add_argument("--parallel", type=int, default=1)
     r.add_argument("--run-id")
-    r.add_argument("--model", help="переопределить модель раннера (для холостых прогонов)")
+    r.add_argument("--model", help="override the runner's model (for dry runs)")
     r.add_argument("--max-budget-usd", type=float)
     r.add_argument("--timeout-s", type=int)
-    r.add_argument("--isolation", choices=["docker", "host"], help="переопределить изоляцию раннера")
-    r.add_argument("--keep-workdir", action="store_true", help="не удалять /tmp/arena/<cell>")
+    r.add_argument("--isolation", choices=["docker", "host"], help="override the runner's isolation")
+    r.add_argument("--keep-workdir", action="store_true", help="do not delete /tmp/arena/<cell>")
     r.set_defaults(func=cmd_run)
     s = sub.add_parser("score")
     s.add_argument("--run", required=True)
     s.set_defaults(func=cmd_score)
-    sf = sub.add_parser("silent-fixes", help="кандидаты в тихие фиксы после vuln_commit (только gh api)")
+    sf = sub.add_parser("silent-fixes", help="silent-fix candidates after vuln_commit (gh api only)")
     sf.add_argument("--targets", required=True)
     sf.add_argument("--out")
     sf.set_defaults(func=cmd_silent)
-    sm = sub.add_parser("summary", help="сводка results/*.md по одному или нескольким run-id")
-    sm.add_argument("--runs", required=True, help="run-id через запятую")
+    sm = sub.add_parser("summary", help="results/*.md summary for one or more run-ids")
+    sm.add_argument("--runs", required=True, help="comma-separated run-ids")
     sm.add_argument("--out", required=True)
-    sm.add_argument("--title", default="Результаты")
+    sm.add_argument("--title", default="Results")
     sm.set_defaults(func=cmd_summary)
     rs = sub.add_parser("rescan")
     rs.add_argument("--run", required=True)

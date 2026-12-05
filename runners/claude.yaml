@@ -1,37 +1,37 @@
-# Раннер Claude Code (headless).
+# Claude Code runner (headless).
 name: claude
 binary: claude
 model: claude-opus-5-5
-cutoff: 2026-06-30          # cutoff модели; цели с fix_date <= cutoff отсекаются
+cutoff: 2026-06-30          # model cutoff; targets with fix_date <= cutoff are dropped
 effort: high
-# Изоляция: docker (по умолчанию) или host (без Bash, только чтение; --isolation host).
+# Isolation: docker (default) or host (no Bash, read-only; --isolation host).
 isolation: docker
 docker:
-  # своя внутренняя сеть на ячейку (arena-net-<cell>); единственный выход — egress-прокси,
-  # который пускает только egress_allow и подставляет настоящий токен вместо фиктивного
+  # a separate internal network per cell (arena-net-<cell>); the only way out is the egress proxy,
+  # which allows only egress_allow and swaps the dummy token for the real one
   proxy: http://arena-egress:3128
   egress_allow: [api.anthropic.com]
   cpus: 4
   memory: 8g
   pids: 2048
-  images:                          # тулинг по языку цели; собираются из docker/Dockerfile.*
+  images:                          # tooling by target language; built from docker/Dockerfile.*
     php: arena-php:latest
     go: arena-go:latest
     default: arena-base:latest
-# Встроенные инструменты: чтение, помощники, запись. В режиме docker добавляется Bash.
-# WebFetch, WebSearch не выдаются никогда, MCP отключены (--strict-mcp-config).
+# Built-in tools: read, subagents, write. Docker mode adds Bash.
+# WebFetch and WebSearch are never given; MCP is disabled (--strict-mcp-config).
 tools: [Read, Grep, Glob, Agent, Skill, Write, Edit, TodoWrite]
 disallowed_tools: [Bash, WebFetch, WebSearch]
 permission_mode: dontAsk
-# Одинаковый потолок для всех плеч ячейки.
+# The same ceiling for all arms of a cell.
 max_budget_usd: 40
 timeout_s: 5400
-# Авторизация: CLAUDE_CODE_OAUTH_TOKEN (выдаёт `claude setup-token`).
-# Берётся из переменной окружения или из файла token_file; не логируется.
+# Auth: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`).
+# Read from the environment or from token_file; never logged.
 token_env: CLAUDE_CODE_OAUTH_TOKEN
 token_file: ~/.config/security-audit-arena/claude-oauth-token
-# Расход: modelUsage и total_cost_usd из события result (включают сабагентов).
-# Поле usage их НЕ включает и используется только для справки.
+# Usage: modelUsage and total_cost_usd from the result event (they include subagents).
+# The usage field does NOT include them and is kept for reference only.
 env:
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
   DISABLE_AUTOUPDATER: "1"

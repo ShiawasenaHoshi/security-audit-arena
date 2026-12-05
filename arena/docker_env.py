@@ -1,9 +1,9 @@
-"""Инфраструктура docker-изоляции (DESIGN.md §7): образы, внутренняя сеть, egress-прокси, зависимости цели.
+"""Docker isolation infrastructure (DESIGN.md §7): images, internal network, egress proxy, target dependencies.
 
-- arena-net-<cell> — своя внутренняя сеть (--internal) на каждый прогон;
-- arena-egress — mitmproxy с аддоном docker/inject_auth.py: пускает только api.anthropic.com:443,
-  подставляет настоящий токен вместо фиктивного, чужие ключи отклоняет;
-- образы arena-base (claude + общий тулинг) и arena-<lang> (тулинг языка цели), собираются из docker/.
+- arena-net-<cell>: a separate internal network (--internal) for each run;
+- arena-egress: mitmproxy with the docker/inject_auth.py addon; allows only api.anthropic.com:443,
+  swaps the dummy token for the real one, rejects foreign keys;
+- images arena-base (claude + common tooling) and arena-<lang> (target language tooling), built from docker/.
 """
 from __future__ import annotations
 
@@ -33,18 +33,18 @@ def ensure_image(tag: str):
         ensure_image("arena-base:latest")
     dockerfile = DOCKER_DIR / f"Dockerfile.{name.removeprefix('arena-')}"
     if not dockerfile.exists():
-        raise SystemExit(f"нет {dockerfile} для образа {tag}")
+        raise SystemExit(f"no {dockerfile} for image {tag}")
     print(f"[docker] build {tag}", flush=True)
     r = _run(["docker", "build", "-q", "-t", tag, "-f", str(dockerfile), str(DOCKER_DIR)])
     if r.returncode:
-        raise SystemExit(f"сборка {tag} не удалась:\n{r.stderr[-2000:]}")
+        raise SystemExit(f"building {tag} failed:\n{r.stderr[-2000:]}")
 
 
 def image_id(tag: str) -> str:
     return _run(["docker", "image", "inspect", "-f", "{{.Id}}", tag]).stdout.strip()
 
 
-STATE = ROOT / ".arena"          # локальное состояние стенда (в .gitignore): CA прокси, фиктивный токен
+STATE = ROOT / ".arena"          # local bench state (in .gitignore): proxy CA, dummy token
 PROXY_IMAGE = "mitmproxy/mitmproxy:12.3.1"
 PROXY_NAME = "arena-egress"
 
@@ -59,7 +59,7 @@ def _dummy_token() -> str:
 
 
 def _token_file(runner: dict) -> Path:
-    """Файл с настоящим токеном для прокси (монтируется в прокси только на чтение)."""
+    """File with the real token for the proxy (mounted into the proxy read-only)."""
     import os
     env = os.environ.get(runner.get("token_env", "CLAUDE_CODE_OAUTH_TOKEN"))
     if env:
@@ -70,24 +70,24 @@ def _token_file(runner: dict) -> Path:
         return p
     p = Path(os.path.expanduser(runner.get("token_file", "")))
     if not p.is_file():
-        raise SystemExit("нет токена claude для прокси (см. runners/claude.yaml: token_env / token_file)")
+        raise SystemExit("no claude token for the proxy (see runners/claude.yaml: token_env / token_file)")
     return p
 
 
 def proxy_info(runner: dict) -> dict:
     d = runner.get("docker") or {}
     return {"image": PROXY_IMAGE, "image_id": image_id(PROXY_IMAGE), "egress_allow": d.get("egress_allow"),
-            "auth": "прокси подставляет токен; в контейнере агента только фиктивный токен; чужие ключи — 403"}
+            "auth": "the proxy injects the token; the agent container holds only a dummy token; foreign keys get 403"}
 
 
 def ensure_proxy(runner: dict):
-    """Запускает egress-прокси (mitmproxy + аддон docker/inject_auth.py), если он не запущен с теми же настройками."""
+    """Starts the egress proxy (mitmproxy + docker/inject_auth.py addon) unless it already runs with the same settings."""
     d = runner.get("docker") or {}
     allow = ",".join(d.get("egress_allow", ["api.anthropic.com"]))
     if not _image_exists(PROXY_IMAGE):
         r = _run(["docker", "pull", "-q", PROXY_IMAGE])
         if r.returncode:
-            raise SystemExit(f"не удалось скачать {PROXY_IMAGE}: {r.stderr}")
+            raise SystemExit(f"failed to pull {PROXY_IMAGE}: {r.stderr}")
     st = _run(["docker", "inspect", "-f", "{{.State.Running}} {{range .Config.Env}}{{.}};{{end}}", PROXY_NAME])
     if st.returncode == 0 and st.stdout.startswith("true") and f"ARENA_ALLOW={allow};" in st.stdout \
             and f"ARENA_DUMMY_TOKEN={_dummy_token()};" in st.stdout:
@@ -103,7 +103,7 @@ def ensure_proxy(runner: dict):
               PROXY_IMAGE, "mitmdump", "--listen-port", "3128", "-s", "/addon/inject_auth.py",
               "--set", "connection_strategy=lazy", "--set", "flow_detail=0"])
     if r.returncode:
-        raise SystemExit(f"не удалось запустить {PROXY_NAME}: {r.stderr}")
+        raise SystemExit(f"failed to start {PROXY_NAME}: {r.stderr}")
     import time
     for _ in range(50):
         if (conf / "mitmproxy-ca-cert.pem").exists():
@@ -120,7 +120,7 @@ def dummy_token() -> str:
 
 
 def create_cell_network(cell: str) -> str:
-    """Отдельная внутренняя сеть на ячейку: параллельные прогоны не видят друг друга; выход только через прокси."""
+    """A separate internal network per cell: parallel runs cannot see each other; the only way out is the proxy."""
     net = f"arena-net-{cell}"
     _run(["docker", "network", "rm", net])
     r = _run(["docker", "network", "create", "--internal", net])
@@ -128,7 +128,7 @@ def create_cell_network(cell: str) -> str:
         raise RuntimeError(f"docker network create {net}: {r.stderr}")
     r = _run(["docker", "network", "connect", "--alias", PROXY_NAME, net, PROXY_NAME])
     if r.returncode:
-        raise RuntimeError(f"подключение прокси к {net}: {r.stderr}")
+        raise RuntimeError(f"connecting the proxy to {net}: {r.stderr}")
     return net
 
 
@@ -142,20 +142,20 @@ def image_for(runner: dict, target: dict) -> str:
     return images.get(target.get("language"), images.get("default", "arena-base:latest"))
 
 
-# Установка зависимостей цели до прогона (с сетью, без скриптов и плагинов пакетного менеджера).
+# Target dependencies are installed before the run (with network, without package-manager scripts and plugins).
 PREPARE = {
     "php": ("composer.json", ["composer", "install", "--no-scripts", "--no-plugins", "--no-interaction",
                               "--no-progress", "--ignore-platform-reqs"], {}),
-    # go mod vendor: зависимости кладутся в vendor/ цели, сборка в контейнере офлайн (-mod=vendor)
+    # go mod vendor: dependencies go into the target's vendor/, the build in the container is offline (-mod=vendor)
     "go": ("go.mod", ["go", "mod", "vendor"], {"GOFLAGS": ""}),
 }
 
 
 def prepare_deps(target: dict, snapshot: Path, image: str) -> tuple[Path, dict]:
-    """Копия снимка с установленными зависимостями: snapshots/<id>-<sha12>-deps/. Кэшируется."""
+    """A copy of the snapshot with dependencies installed: snapshots/<id>-<sha12>-deps/. Cached."""
     spec = PREPARE.get(target.get("language"))
     if target.get("deps") is False:
-        return snapshot, {"deps": "skipped (deps: false в targets.yaml)"}
+        return snapshot, {"deps": "skipped (deps: false in targets.yaml)"}
     if not spec or not (snapshot / spec[0]).exists():
         return snapshot, {"deps": "none"}
     dest = snapshot.parent / f"{snapshot.name}-deps"
@@ -178,7 +178,7 @@ def prepare_deps(target: dict, snapshot: Path, image: str) -> tuple[Path, dict]:
     meta = {"deps": "installed" if code == 0 else "failed", "command": " ".join(spec[1]),
             "image": image, "image_id": image_id(image), "exit_code": code, "log_tail": log}
     if code != 0:
-        # неудача не кэшируется: прогон идёт по чистому снимку, причина — в manifest
+        # a failure is not cached: the run uses the clean snapshot, the reason goes into the manifest
         shutil.rmtree(dest, ignore_errors=True)
         return snapshot, meta
     marker.write_text(json.dumps(meta, indent=2))

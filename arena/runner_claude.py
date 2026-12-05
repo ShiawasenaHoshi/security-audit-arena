@@ -1,12 +1,12 @@
-"""Адаптер раннера claude: headless-прогон одной ячейки на хосте с изоляцией «по-бедному».
+"""claude runner adapter: a headless run of one cell, on the host or in a container.
 
-Изоляция (DESIGN.md §7, вариант host):
-- копия снимка цели в нейтральной папке /tmp/arena/..., права только на чтение (chmod a-w);
-- cwd = отдельная пустая папка out/, запись только туда;
-- пустой CLAUDE_CONFIG_DIR и HOME на прогон: без пользовательских настроек, памяти, хуков, плагинов;
-- урезанное окружение процесса (allowlist переменных);
-- инструменты: только чтение, помощники, запись; без Bash/WebFetch/WebSearch, без MCP.
-Контейнера и сетевого фильтра нет: это записывается в manifest.json (isolation).
+Host-mode isolation (DESIGN.md §7, host variant):
+- a copy of the target snapshot in a neutral folder /tmp/arena/..., read-only (chmod a-w);
+- cwd = a separate empty out/ folder, the only writable place;
+- empty CLAUDE_CONFIG_DIR and HOME per run: no user settings, memory, hooks or plugins;
+- trimmed process environment (variable allowlist);
+- tools: read, subagents, write; no Bash/WebFetch/WebSearch, no MCP.
+No container and no network filter in host mode: this is recorded in manifest.json (isolation).
 """
 from __future__ import annotations
 
@@ -39,8 +39,8 @@ def _read_token(runner: dict) -> str:
             tok = p.read_text().strip()
     if not tok:
         raise TokenMissing(
-            f"нет токена: задайте {env_name} или положите его в {runner.get('token_file')} "
-            "(получить: `claude setup-token`)"
+            f"no token: set {env_name} or put it in {runner.get('token_file')} "
+            "(get one with `claude setup-token`)"
         )
     return tok
 
@@ -73,7 +73,7 @@ def _make_writable(root: Path):
 
 
 def prepare_cell(cell_id: str, snapshot: Path, skills: list[tuple[str, Path]], mode: str) -> dict:
-    """Рабочие папки прогона. paths[k] — путь на хосте, paths['view'][k] — путь, который видит агент."""
+    """Run folders. paths[k] is the host path, paths['view'][k] the path the agent sees."""
     base = ARENA_TMP / cell_id
     if base.exists():
         _make_writable(base / "target")
@@ -81,11 +81,11 @@ def prepare_cell(cell_id: str, snapshot: Path, skills: list[tuple[str, Path]], m
     paths: dict = {k: base / k for k in ("target", "out", "cfg", "home", "scratch")}
     shutil.copytree(snapshot, paths["target"], symlinks=True,
                     ignore=shutil.ignore_patterns(".arena-snapshot.json", ".arena-deps.json"))
-    if mode != "docker":  # в docker цель монтируется :ro; chmod мешал бы копировать её в scratch
+    if mode != "docker":  # in docker the target is mounted :ro; chmod would get in the way of copying it to scratch
         _make_readonly(paths["target"])
     for k in ("out", "cfg", "home", "scratch"):
         paths[k].mkdir(parents=True)
-    (paths["cfg"] / "skills").mkdir()  # всегда: иначе docker создаст точку монтирования сам
+    (paths["cfg"] / "skills").mkdir()  # always: otherwise docker creates the mount point itself
     for name, src in skills:
         shutil.copytree(src, paths["cfg"] / "skills" / name)
     if mode == "docker":
@@ -105,7 +105,7 @@ def cleanup_cell(paths: dict):
 
 
 def _both(p: Path) -> list[str]:
-    """/tmp на macOS — ссылка на /private/tmp: правило пишется для обоих написаний."""
+    """/tmp on macOS is a link to /private/tmp: the rule is written for both spellings."""
     s = str(p)
     out = [s]
     if s.startswith("/tmp/"):
@@ -114,8 +114,8 @@ def _both(p: Path) -> list[str]:
 
 
 def permission_rules(paths: dict, mode: str) -> dict:
-    """host: чтение — только снимок, out и скиллы; запись — только out; deny на домашний каталог.
-    docker: граница — контейнер; внутри разрешено всё из выданных инструментов, включая Bash."""
+    """host: read only the snapshot, out and skills; write only out; deny on the home directory.
+    docker: the container is the boundary; inside, everything from the given tools is allowed, Bash included."""
     helpers = ["Agent", "Task", "Skill", "TodoWrite"]
     if mode == "docker":
         return {"allow": ["Bash", "Read", "Grep", "Glob", "Write", "Edit"] + helpers, "deny": [],
@@ -156,12 +156,12 @@ def claude_args(runner: dict, prompt: str, paths: dict, model: str, max_budget: 
         "--model", model,
         "--permission-mode", runner.get("permission_mode", "dontAsk"),
         "--tools", ",".join(tools),
-        "--settings", f"{v['cfg']}/settings.json",   # правила прав (permission_rules)
+        "--settings", f"{v['cfg']}/settings.json",   # permission rules (permission_rules)
         "--disallowedTools", ",".join(disallowed),
         "--strict-mcp-config",
         "--add-dir", v["target"],
         "--no-session-persistence",
-        # только наши user-настройки: проектные .claude/ в cwd (куда пишет агент) не читаются
+        # only our user settings: project .claude/ in cwd (where the agent writes) is not read
         "--setting-sources", "user",
     ]
     if mode == "docker":
@@ -175,7 +175,7 @@ def claude_args(runner: dict, prompt: str, paths: dict, model: str, max_budget: 
 
 def docker_args(runner: dict, paths: dict, cell_id: str, image: str, network: str, ca_cert: Path,
                 dummy_token: str) -> list[str]:
-    """Контейнер агента. Настоящего токена в нём нет: только фиктивный, его подменяет egress-прокси."""
+    """The agent container. It holds no real token, only a dummy one that the egress proxy swaps."""
     d = runner.get("docker") or {}
     proxy = d.get("proxy", "http://arena-egress:3128")
     cfg = paths["cfg"]
@@ -183,13 +183,13 @@ def docker_args(runner: dict, paths: dict, cell_id: str, image: str, network: st
             "--network", network,
             "--user", f"{os.getuid()}:{os.getgid()}",
             "--read-only", "--tmpfs", "/tmp:rw,exec,size=2g", "--tmpfs", "/home/agent:rw,exec,size=1g",
-            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",  # стандартный seccomp Docker
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",  # default Docker seccomp
             "--cpus", str(d.get("cpus", 4)), "--memory", str(d.get("memory", "8g")),
             "--pids-limit", str(d.get("pids", 2048)),
             "-v", f"{paths['target']}:/work/target:ro",
             "-v", f"{paths['out']}:/work/out",
             "-v", f"{paths['scratch']}:/work/scratch",
-            # конфиг claude: каталог на запись (сессия, кэши), но настройки и скиллы — только чтение
+            # claude config: writable folder (session, caches), but settings and skills are read-only
             "-v", f"{cfg}:/work/cfg",
             "-v", f"{cfg / 'settings.json'}:/work/cfg/settings.json:ro",
             "-v", f"{cfg / 'skills'}:/work/cfg/skills:ro",
@@ -213,7 +213,7 @@ def _flags_for_manifest(cmd: list[str]) -> list[str]:
 
 
 def redact(root: Path, secret: str) -> int:
-    """Заменяет секрет во всех текстовых файлах под root. Возвращает число файлов с заменой."""
+    """Replaces a secret in all text files under root. Returns the number of files changed."""
     n = 0
     sb = secret.encode()
     for p in root.rglob("*"):
@@ -231,14 +231,14 @@ def redact(root: Path, secret: str) -> int:
 def run_cell(runner: dict, prompt: str, paths: dict, run_dir: Path, *, model: str, expect_skills: list[str],
              max_budget: float | None, timeout_s: int, mode: str, cell_id: str, image: str | None,
              docker_ctx: dict | None = None) -> dict:
-    """Запускает claude (на хосте или в контейнере), пишет transcript.jsonl и stderr.log в run_dir."""
+    """Runs claude (on the host or in a container), writes transcript.jsonl and stderr.log to run_dir."""
     token_env = runner.get("token_env", "CLAUDE_CODE_OAUTH_TOKEN")
     env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
     inner = claude_args(runner, prompt, paths, model, max_budget, mode)
     if mode == "docker":
         if "DOCKER_HOST" in os.environ:
             env["DOCKER_HOST"] = os.environ["DOCKER_HOST"]
-        env["HOME"] = os.path.expanduser("~")  # docker-клиенту нужен свой конфиг; в контейнер HOME не попадает
+        env["HOME"] = os.path.expanduser("~")  # the docker client needs its own config; HOME does not reach the container
         assert docker_ctx is not None
         cmd = docker_args(runner, paths, cell_id, image, docker_ctx["network"], docker_ctx["ca_cert"],
                           docker_ctx["dummy_token"]) + inner
@@ -297,8 +297,8 @@ def run_cell(runner: dict, prompt: str, paths: dict, run_dir: Path, *, model: st
                     if isinstance(block, dict) and block.get("type") == "tool_use":
                         info["tool_calls"][block.get("name", "?")] += 1
             elif et == "result":
-                # после фоновых сабагентов главная сессия просыпается и выдаёт ещё один result;
-                # стоимость и modelUsage в них накопительные, num_turns — нет
+                # after background subagents the main session wakes up and emits another result;
+                # cost and modelUsage in them are cumulative, num_turns is not
                 info["result"] = ev
                 info["num_turns_total"] = info.get("num_turns_total", 0) + int(ev.get("num_turns") or 0)
                 info["result_events"] = info.get("result_events", 0) + 1
@@ -324,7 +324,7 @@ def run_cell(runner: dict, prompt: str, paths: dict, run_dir: Path, *, model: st
 
 
 def usage_from(info: dict) -> dict:
-    """Расход прогона. Главные поля — modelUsage и total_cost_usd (включают сабагентов)."""
+    """Run usage. The main fields are modelUsage and total_cost_usd (they include subagents)."""
     r = info.get("result") or {}
     mu = r.get("modelUsage") or {}
     tot = Counter()
@@ -332,7 +332,7 @@ def usage_from(info: dict) -> dict:
         for k in ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"):
             tot[k] += int(m.get(k) or 0)
     return {
-        "source": "result.modelUsage + result.total_cost_usd (включают сабагентов)",
+        "source": "result.modelUsage + result.total_cost_usd (include subagents)",
         "total_cost_usd": r.get("total_cost_usd"),
         "tokens": dict(tot),
         "tokens_all": sum(tot.values()),
@@ -343,14 +343,14 @@ def usage_from(info: dict) -> dict:
         "num_turns": info.get("num_turns_total", r.get("num_turns")),
         "result_events": info.get("result_events"),
         "tool_calls_streamed": info.get("tool_calls"),
-        "cost_source": "result" if r else "none (нет result: см. transcript_usage)",
+        "cost_source": "result" if r else "none (no result: see transcript_usage)",
         "status": info.get("status"),
-        "usage_main_thread_only": r.get("usage"),  # справочно: без сабагентов
+        "usage_main_thread_only": r.get("usage"),  # for reference: excludes subagents
     }
 
 
 def info_from_transcript(path: Path, wall_s: float | None, status: str | None) -> dict:
-    """Пересборка сведений о прогоне из transcript.jsonl (для arena rescan)."""
+    """Rebuilds run info from transcript.jsonl (for arena rescan)."""
     info: dict = {"result": None, "tool_calls": Counter(), "wall_s": wall_s, "status": status}
     for line in open(path, encoding="utf-8"):
         try:
@@ -371,14 +371,14 @@ def info_from_transcript(path: Path, wall_s: float | None, status: str | None) -
 
 
 def redact_run(runner: dict, root: Path) -> int:
-    """Ищет токен раннера во всех файлах прогона и заменяет его. Возвращает число файлов с заменой."""
+    """Finds the runner token in all run files and replaces it. Returns the number of files changed."""
     return redact(root, _read_token(runner))
 
 
 def transcript_stats(path: Path) -> dict:
-    """Запасной учёт по событиям assistant (дедуп по message.id) и вызовы инструментов
-    с разбивкой: главный поток / сабагенты (parent_tool_use_id). Нужен, если прогон оборвался
-    до финального result; фоновые сабагенты, не попавшие в поток, здесь не видны."""
+    """Fallback accounting from assistant events (dedup by message.id) and tool calls
+    split into main thread / subagents (parent_tool_use_id). Needed when a run broke off
+    before the final result; background subagents missing from the stream are not visible here."""
     seen, tok = set(), Counter()
     main, sub = Counter(), Counter()
     for line in open(path, encoding="utf-8"):

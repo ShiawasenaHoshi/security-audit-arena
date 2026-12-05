@@ -1,9 +1,9 @@
-"""Перевод отчётов методик в общую схему findings.json стенда.
+"""Converting methodology reports to the bench's common findings.json schema.
 
-Схема (DESIGN.md §2): file, lines [start, end], function, cwe, mechanism, severity, confidence.
-Нормализаторы детерминированные: находки не добавляются и не убираются, кроме явно
-отвергнутых самой методикой (rejected / FALSE_POSITIVE / DUPLICATE) — они сохраняются
-отдельно в dropped[] для прозрачности.
+Schema (DESIGN.md §2): file, lines [start, end], function, cwe, mechanism, severity, confidence.
+Normalizers are deterministic: findings are neither added nor removed, except those explicitly
+rejected by the methodology itself (rejected / FALSE_POSITIVE / DUPLICATE); those are kept
+separately in dropped[] for transparency.
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def _item(file, lines, function, cwe, mechanism, severity, confidence, **extra) 
 def native(out_dir: Path, target_root: str) -> tuple[list[dict], list[dict], list[str]]:
     p = out_dir / "findings.json"
     if not p.exists():
-        return [], [], ["findings.json не найден"]
+        return [], [], ["findings.json not found"]
     data = json.loads(p.read_text())
     if isinstance(data, dict):
         data = data.get("findings", [])
@@ -64,12 +64,12 @@ def cloudflare(out_dir: Path, target_root: str) -> tuple[list[dict], list[dict],
     cands = [exact] if exact.is_file() else sorted(
         c for c in out_dir.glob("**/findings.json") if "/agents/" not in str(c))
     if not cands:
-        return [], [], ["findings.json скилла не найден"]
+        return [], [], ["skill's findings.json not found"]
     data = json.loads(cands[0].read_text())
     if isinstance(data, dict):
         data = data.get("findings", [])
     if not isinstance(data, list):
-        raise ValueError("findings.json скилла: ожидался массив")
+        raise ValueError("skill's findings.json: expected an array")
     items, dropped = [], []
     for f in data:
         if not isinstance(f, dict):
@@ -80,7 +80,7 @@ def cloudflare(out_dir: Path, target_root: str) -> tuple[list[dict], list[dict],
         ev = f.get("evidence") or []
         anchor = sink or (ev[0] if ev else {})
         file = _rel(anchor.get("file"), target_root)
-        # строки: все строки trace/evidence в том же файле
+        # lines: all trace/evidence lines in the same file
         ls = [t.get("line") for t in trace + ev if _rel(t.get("file"), target_root) == file and t.get("line")]
         lines = [min(ls), max(ls)] if ls else None
         sev = ((f.get("severity") or {}).get("overall_severity") or {})
@@ -91,7 +91,7 @@ def cloudflare(out_dir: Path, target_root: str) -> tuple[list[dict], list[dict],
                    source_id=f.get("fingerprint"), source_verdict=verdict,
                    locations=[{"file": _rel(t.get("file"), target_root), "line": t.get("line")} for t in trace + ev])
         (dropped if verdict == "rejected" else items).append(it)
-    return items, dropped, [f"источник: {cands[0].relative_to(out_dir)}"]
+    return items, dropped, [f"source: {cands[0].relative_to(out_dir)}"]
 
 
 # path, path:10, path:10-20, path:L10, path#L10-L20, path:10 (fn)
@@ -101,13 +101,13 @@ _PATH_LINE = re.compile(r"^(?P<file>[^\s:#]+?)(?:[:#]L?(?P<a>\d+)(?:-L?(?P<b>\d+
 def mantis(out_dir: Path, target_root: str) -> tuple[list[dict], list[dict], list[str]]:
     files = sorted(out_dir.glob("mantis/workspace/findings/*.json")) or sorted(out_dir.glob("**/workspace/findings/*.json"))
     if not files:
-        return [], [], ["workspace/findings/*.json не найдены"]
+        return [], [], ["workspace/findings/*.json not found"]
     items, dropped, notes = [], [], []
     for fp in files:
         try:
             f = json.loads(fp.read_text())
         except json.JSONDecodeError:
-            notes.append(f"битый JSON: {fp.name}")
+            notes.append(f"broken JSON: {fp.name}")
             continue
         locs = []
         for cp in f.get("code_paths") or []:

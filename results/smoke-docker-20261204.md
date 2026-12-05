@@ -1,45 +1,45 @@
 # Smoke 2026-12-04, docker: filegator × claude × {control, cloudflare-quick, mantis-lite}, N=1
 
-Предварительно: одна цель и один повтор. Это проверка обвязки, а не сравнение методик.
+Preliminary: one target and one repeat. This checks the harness; it does not compare methodologies.
 
-- Раннер: Claude Code 2.1.330, `claude-opus-5-5`, effort high, потолок $40 / 90 мин на прогон.
-- Цель: filegator/filegator @ c6715ff7897c, зависимости поставлены заранее (`composer install --no-scripts --no-plugins`).
-- Изоляция: docker. Своя `--internal` сеть на прогон; egress-прокси пускает только `api.anthropic.com` и подставляет токен; в контейнере только фиктивный токен. Bash и исполнение кода цели разрешены внутри контейнера (DESIGN.md §7).
-- Промпты всем плечам одинаковые по вводным: без имени репозитория и sha.
+- Runner: Claude Code 2.1.330, `claude-opus-5-5`, effort high, ceiling $40 / 90 min per run.
+- Target: filegator/filegator @ c6715ff7897c, dependencies installed ahead of time (`composer install --no-scripts --no-plugins`).
+- Isolation: docker. A per-run `--internal` network; the egress proxy allows only `api.anthropic.com` and injects the token; the container holds only a dummy token. Bash and target-code execution are allowed inside the container (DESIGN.md §7).
+- All arms get the same inputs in the prompt: no repository name and no sha.
 
-## Этап 1: известные уязвимости, docker против host
+## Stage 1: known vulnerabilities, docker vs host
 
-| плечо | режим | находок | GHSA-f74m | GHSA-44r8 | токены | цена $ | время, мин | ходов |
+| arm | mode | findings | GHSA-f74m | GHSA-44r8 | tokens | cost $ | time, min | turns |
 |---|---|---|---|---|---|---|---|---|
-| control | host | 10 | да | да | 0.67 млн | 1.11 | 2.7 | 38 |
-| control | docker | 5 | да (medium) | да (medium) | 1.46 млн | 1.23 | 4.0 | 27 |
-| cloudflare (quick) | host | 5 | да | да | 16.1 млн | 18.17 | 29.0 | 70 |
-| cloudflare-quick | docker | 8 | да (high, confirmed) | да (high, confirmed) | 24.7 млн | 20.90 | 21.6 | 88 |
-| mantis-lite | host | 2 | да | да | 4.4 млн | 3.56 | 8.6 | 84 |
-| mantis-lite | docker | 3 | да (medium) | да (high, VALID) | 5.8 млн | 3.64 | 9.8 | 56 |
+| control | host | 10 | yes | yes | 0.67M | 1.11 | 2.7 | 38 |
+| control | docker | 5 | yes (medium) | yes (medium) | 1.46M | 1.23 | 4.0 | 27 |
+| cloudflare (quick) | host | 5 | yes | yes | 16.1M | 18.17 | 29.0 | 70 |
+| cloudflare-quick | docker | 8 | yes (high, confirmed) | yes (high, confirmed) | 24.7M | 20.90 | 21.6 | 88 |
+| mantis-lite | host | 2 | yes | yes | 4.4M | 3.56 | 8.6 | 84 |
+| mantis-lite | docker | 3 | yes (medium) | yes (high, VALID) | 5.8M | 3.64 | 9.8 | 56 |
 
-В скобках — лучшая уверенность среди совпавших находок. Матч пересчитан по коммитам фикса каждой GHSA и проверен вручную: у каждого плеча в обоих режимах есть находка с механизмом эталона. Токены — сумма `modelUsage` с учётом сабагентов, 93–96 % из них — чтение кэша. Цена — `total_cost_usd` по прайсу API, хотя прогоны шли по подписке.
+In parentheses: the best confidence among matched findings. The match was recomputed from each GHSA's fix commits and checked by hand: in both modes every arm has a finding with the ground-truth mechanism. Tokens are the sum of `modelUsage` including subagents, 93–96% of them cache reads. Cost is `total_cost_usd` at API list price, although the runs used a subscription.
 
-Важно: host-прогон шёл со старыми промптами (имя репо и sha были у методик, но не у контроля) и со старым скорингом.
+Note: the host run used the old prompts (repo name and sha were given to the methodologies but not to the control) and the old scoring.
 
-## Что изменилось в docker
+## What changed in docker
 
-- **Cloudflare стал подтверждать находки.** В host все 5 находок были `needs_validation` и без severity. В docker 7 из 8 — `confirmed` (исполнение в контейнере, валидаторы `validate-*.cjs` прошли, `run_status: complete`). Цена выросла умеренно: $18 → $21. Время даже сократилось: 29 → 22 мин.
-- **Mantis** выдал 2 находки `VALID`, ещё одну — `PROVISIONALLY_VALID`. Цепочка скиллов прошла с Bash: 43 вызова shell.
-- **Control** выдал меньше находок (5 против 10), зато серьёзнее. Он работал почти только через Bash (25 вызовов) и 1 раз через Write.
-- Все три плеча в docker нашли проблему, которой нет среди известных GHSA. Детали здесь не приводятся, пока не ясно, раскрыта ли она.
+- **Cloudflare started confirming findings.** On host all 5 findings were `needs_validation` with no severity. In docker 7 of 8 are `confirmed` (execution in the container, the `validate-*.cjs` validators passed, `run_status: complete`). Cost rose modestly, $18 → $21; time even went down, 29 → 22 min.
+- **Mantis** reported 2 `VALID` findings and one `PROVISIONALLY_VALID`. The skill chain ran with Bash: 43 shell calls.
+- **Control** reported fewer findings (5 vs 10), but more serious ones. It worked almost entirely through Bash (25 calls) and used Write once.
+- All three arms in docker found an issue that is not among the known GHSAs. It later turned out to be a silent upstream fix (`242270b6`, "fix path traversal in escapeDots filter") and was added to `known[]`.
 
-## Эталон неполный
+## Ground truth was incomplete
 
-У FileGator после cutoff опубликованы ещё как минимум две GHSA, которых нет в `known[]`: GHSA-h3qf-hr78-8c64 (LDAP-инъекция) и GHSA-4r6c-gx7v-584w (сессии в LDAP-адаптере). Плечи их находили: control — LDAP-инъекцию в обоих режимах, cloudflare — проблемы с сессиями LDAP. Нужно дополнить `known[]` и проверить, что эти уязвимости есть на `vuln_commit`.
+FileGator has at least two more GHSAs published after the cutoff that were missing from `known[]`: GHSA-h3qf-hr78-8c64 (LDAP injection) and GHSA-4r6c-gx7v-584w (sessions in the LDAP adapter). The arms found them: the control found the LDAP injection in both modes, cloudflare the LDAP session issues. Both have since been added to `known[]`.
 
-## Изоляция: проверено
+## Isolation: verified
 
-- **Расширенная проверка обвязки** (тот же `docker run`, что у агента, но со скриптом):
-  - в контейнере только фиктивный токен (в том числе в `/proc/1/environ`);
-  - DNS наружу не работает, прямого выхода нет;
-  - прокси отвечает 403 на чужой `x-api-key`, на чужой `Bearer` и на другие хосты;
-  - запись в `settings.json`, скиллы, цель и rootfs запрещена;
-  - симлинки, FIFO и ссылки на каталоги в папке вывода при сборе отбрасываются.
-- **Во время smoke** прокси не отклонил ни одного запроса: агенты наружу не ходили.
-- **Хеши настроек и скиллов claude** после прогона совпадают. У control сверка сначала не сошлась из-за бага обвязки: Docker создал пустую точку монтирования `skills`. Баг исправлен, а в manifest этого прогона добавлена пометка.
+- **Extended harness check** (the same `docker run` as the agent's, but with a script):
+  - only the dummy token is in the container (including `/proc/1/environ`);
+  - outbound DNS does not work, there is no direct egress;
+  - the proxy returns 403 for a foreign `x-api-key`, a foreign `Bearer` and other hosts;
+  - writes to `settings.json`, the skills, the target and the rootfs are denied;
+  - symlinks, FIFOs and directory links in the output folder are dropped at collection.
+- **During the smoke** the proxy rejected no requests: the agents did not try to go anywhere else.
+- **Hashes of claude settings and skills** match after the run. For the control the check first failed because of a harness bug: Docker created an empty `skills` mount point. The bug is fixed, and that run's manifest carries a note.

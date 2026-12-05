@@ -1,187 +1,184 @@
-# security-audit-arena: дизайн (черновик, 2026-12-03)
+# security-audit-arena: design (draft, 2026-12-03)
 
-Площадка для воспроизводимого сравнения методик AI-аудита безопасности кода. Методики — это скиллы, плагины и инструменты: Mantis, Cloudflare security-audit-skill, FLINT и любые будущие. Сравниваем их между собой и с контролем: та же модель, промпт «найди уязвимости» без методики.
+A bench for reproducible comparison of AI security-audit methodologies for source code. Methodologies are skills, plugins and tools: Mantis, Cloudflare security-audit-skill, FLINT and any future ones. We compare them with each other and with a control: the same model, a "find vulnerabilities" prompt, no methodology.
 
-## Зачем
+## Why
 
-Готового стенда нет. Есть бенчмарки поиска уязвимостей (VulnGym, VLoc Bench, SecPRBench, RealVuln, CyberGym), но ни один не сравнивает методики поверх одной модели с повторами и ценой. Прямые сравнения «скилл против голой модели» публиковали только вендоры.
+There is no ready-made bench. Vulnerability-finding benchmarks exist (VulnGym, VLoc Bench, SecPRBench, RealVuln, CyberGym), but none compares methodologies on top of one model with repeated runs and cost. Direct "skill vs. bare model" comparisons have been published only by vendors.
 
-Из нашего предыдущего закрытого эксперимента вынесены три урока:
-- методика не всегда лучше контроля;
-- один прогон на ячейку — это шум;
-- токены вложенных помощников легко потерять при подсчёте.
+Three lessons from an earlier private experiment:
+- a methodology is not always better than the control;
+- one run per cell is noise;
+- tokens spent by nested subagents are easy to lose in accounting.
 
-## Термины
+## Terms
 
-- **Цель** — снимок публичного проекта на коммите до фикса известной уязвимости. Описана в [`targets.yaml`](targets.yaml).
-- **Раннер** — агент и модель, на которых идёт прогон: `claude`, `cursor-agent`, `gemini`, `opencode` (через него z.ai, Qwen и др.). Все работают по подпискам.
-- **Плечо** — методика. Бывает двух видов:
-  - *агентное* — скилл или промпт внутри раннера: control, cloudflare, mantis-lite, mantis-full…;
-  - *инструментальное* — внешняя программа со своим конвейером, например FLINT.
-- **Ячейка** — цель × раннер × плечо. **Прогон** — одно выполнение ячейки.
+- **Target**: a snapshot of a public project at the commit before the fix of a known vulnerability. Described in [`targets.yaml`](targets.yaml).
+- **Runner**: the agent and model that execute a run: `claude`, `cursor-agent`, `gemini`, `opencode` (which gives access to z.ai, Qwen and others). All run on subscriptions.
+- **Arm**: a methodology. Two kinds:
+  - *agent arm*: a skill or a prompt inside a runner: control, cloudflare-quick, mantis-lite, mantis-full…;
+  - *tool arm*: an external program with its own pipeline, e.g. FLINT.
+- **Cell**: target × runner × arm. **Run**: one execution of a cell.
 
-## 1. Цели
+## 1. Targets
 
-**Правила попадания в пул:**
-- публичный проект с известной уязвимостью (GHSA/CVE);
-- есть коммит фикса;
-- код ≲30 тыс. строк, допускается подпапка;
-- уязвимость не тривиальная.
+**Admission rules:**
+- a public project with a known vulnerability (GHSA/CVE);
+- the fix commit is available;
+- ≲30k lines of code; a subfolder is allowed;
+- the vulnerability is not trivial.
 
-**Свежесть.** Фикс должен быть опубликован после cutoff модели, иначе модель может знать ответ. Cutoff записан в настройках раннера. По умолчанию цели отбираются автоматически: `fix_date > cutoff`. Флаг `--fresh-after YYYY-MM-DD` переопределяет порог. Стартовый пул собран под порог 2026-07-01.
+**Freshness.** The fix must be published after the model's training cutoff, otherwise the model may know the answer. The cutoff is set in the runner config. By default targets are selected automatically: `fix_date > cutoff`. `--fresh-after YYYY-MM-DD` overrides the threshold. The initial pool was built for a 2026-07-01 threshold.
 
-**Выбор целей на прогон.** Пул описан в `targets.yaml`, в прогоне указываются нужные:
-- `--targets filegator` — одна цель;
-- `--targets a,b,c` — набор по выбору;
-- готовые наборы: `smoke` (1 цель), `small` (3 цели), `all`.
+**Choosing targets for a run.** The pool lives in `targets.yaml`; a run names the ones it needs:
+- `--targets filegator`: one target;
+- `--targets a,b,c`: any set;
+- presets: `smoke` (1 target), `small` (3 targets), `all`.
 
-Число целей меняется без правки кода. Результаты считаются по каждой цели отдельно, сводные таблицы строятся только по общему набору целей.
+The number of targets changes without code changes. Results are computed per target; summary tables are built only over a common set of targets.
 
-**Снимок:**
-- скачивается при запуске по `vuln_commit`, чужой код в репозиторий не коммитим;
-- без `.git`, без `CHANGELOG*` и `SECURITY.md`;
-- монтируется только для чтения.
+**Snapshot:**
+- downloaded at run time at `vuln_commit`; third-party code is never committed to this repo;
+- without `.git`, `CHANGELOG*` and `SECURITY.md`;
+- mounted read-only.
 
-**Двойник** — снимок `fixed_commit`, флаг `--twin`, по умолчанию выключен. Если плечо «находит» уже исправленную уязвимость на исправленном коде, это ложная тревога.
+**Twin**: a snapshot at `fixed_commit`, flag `--twin`, off by default. If an arm "finds" an already fixed vulnerability in the fixed code, it is a false alarm.
 
-**Эталон** (`known[]` в `targets.yaml`) агенту не показывается.
+**Ground truth** (`known[]` in `targets.yaml`) is never shown to the agent.
 
-**Полнота эталона.** В `known[]` входят не только GHSA из глобальной базы, но и:
-- `repo-advisory` — advisory, опубликованные только в репозитории проекта;
-- `silent-fix` — фиксы без advisory: коммиты после `vuln_commit` с «security-словами» в сообщении (fix, security, traversal, auth, bypass, injection…), которые меняют код, существовавший на `vuln_commit`.
+**Completeness of ground truth.** Besides GHSAs from the global database, `known[]` includes:
+- `repo-advisory`: advisories published only in the project's repository;
+- `silent-fix`: fixes without an advisory, i.e. commits after `vuln_commit` with security words in the message (fix, security, traversal, auth, bypass, injection…) that change code present at `vuln_commit`.
 
-Кандидатов в тихие фиксы выдаёт `arena silent-fixes --targets <...>` (только gh api, код не скачивается и не исполняется), в `known[]` их переносит человек или агент после просмотра диффа. Для каждой записи хранятся `fix_commits`, по их диффу считается матч этапа 1.
+`arena silent-fixes --targets <...>` lists silent-fix candidates (GitHub API only; no code is downloaded or executed). A human or an agent moves them into `known[]` after reading the diff. Each entry stores `fix_commits`; stage-1 matching uses their diff.
 
-**Правило раскрытия.** Если находку не удаётся сопоставить ни с GHSA, ни с repo-advisory, ни с тихим фиксом, а судьи признают её реальной, это возможная нераскрытая уязвимость. Тогда:
-- сырые findings, транскрипты и описания этой цели не публикуются, а в сводках остаётся только факт находки без деталей;
-- запрет действует, пока пользователь не сообщит мейнтейнерам и не решит, что публиковать можно;
-- стенд и агенты сами никуда не сообщают.
+**Disclosure rule.** If a finding matches no GHSA, no repo-advisory and no silent fix, and the judges consider it real, it may be an undisclosed vulnerability. Then:
+- raw findings, transcripts and descriptions for that target are not published; summaries show only that a finding exists, without details;
+- this holds until the maintainers have been notified and publication is cleared;
+- the bench and its agents never report anything anywhere on their own.
 
-## 2. Плечи
+## 2. Arms
 
-Каждое плечо описано файлом `arms/<name>.yaml`. Контракт одинаковый для всех:
-- **вход:** путь к снимку цели (только чтение) и рабочая папка для записи;
-- **выход:** `findings.json` по общей схеме и `usage.json` (токены, цена, время, вызовы инструментов, где раннер их отдаёт).
+Each arm is described by `arms/<name>.yaml`. The contract is the same for all:
+- **input**: path to the target snapshot (read-only) and a writable work folder;
+- **output**: `findings.json` in the common schema and `usage.json` (tokens, cost, time, tool calls, where the runner reports them).
 
-**Агентное плечо** задаёт:
-- промпт;
-- какие скиллы или плагины поставить, с зафиксированным коммитом источника;
-- допустимые инструменты.
+**An agent arm** defines:
+- the prompt;
+- which skills or plugins to install, with a pinned source commit;
+- the allowed tools.
 
-Как поставить скилл в конкретный раннер, решает адаптер раннера. Если раннер не понимает формат `SKILL.md`, методика передаётся промптом, и это пишется в `manifest.json`.
+How a skill is installed into a given runner is the runner adapter's job. If a runner does not understand the `SKILL.md` format, the methodology is passed in the prompt, and this is recorded in `manifest.json`.
 
-**Инструментальное плечо** задаёт команду запуска и адаптер, который переводит вывод в `findings.json`.
+**A tool arm** defines the launch command and an adapter that converts its output to `findings.json`.
 
-**Схема `findings.json`:** `file`, `lines`, `function`, `cwe`, `mechanism`, `severity`, `confidence`. Если методика пишет отчёт по-своему, его переводит в схему нормализатор — дешёвая модель с жёстким промптом, который запрещает добавлять и убирать находки.
+**`findings.json` schema:** `file`, `lines`, `function`, `cwe`, `mechanism`, `severity`, `confidence`. If a methodology writes its own report format, a normalizer converts it to the schema without adding or dropping findings.
 
-**Одинаково для всех плеч в одной ячейке:**
-- одна и та же модель и effort;
-- только чтение;
-- без веба;
-- одна политика исполнения (§7): по умолчанию код цели можно запускать, но только внутри изолированного контейнера;
-- одинаковый потолок цены или времени.
+**The same for all arms in a cell:**
+- the same model and effort;
+- the same inputs (no repo name, no commit);
+- no web;
+- one execution policy (§7): by default target code may be run, but only inside the isolated container;
+- the same cost or time ceiling.
 
-**Контроль ×k за ту же цену.** Объединение находок k прогонов контроля, где k подбирается так, чтобы суммарная цена была ≈ цене одного прогона методики. Считается из уже сделанных повторов, отдельных прогонов не требует. Главный вопрос стенда: лучше ли методика, чем несколько прогонов контроля за те же деньги.
+**Control ×k at equal cost.** The union of findings of k control runs, with k chosen so that their total cost ≈ one run of the methodology. It is computed from repeats that already exist and needs no extra runs. The bench's main question: is a methodology better than several control runs for the same money?
 
-## 3. Раннеры
+## 3. Runners
 
-Каждый раннер описан файлом `runners/<name>.yaml`:
-- команда headless-запуска;
-- модель и её cutoff;
-- как ставятся скиллы;
-- откуда брать расход токенов;
-- какую папку с настройками пробросить.
+Each runner is described by `runners/<name>.yaml`:
+- the headless launch command;
+- the model and its cutoff;
+- how skills are installed;
+- where token usage comes from;
+- which settings folder to mount.
 
-| Раннер | Запуск | Расход | Скиллы |
+| Runner | Launch | Usage | Skills |
 |---|---|---|---|
-| claude | `claude -p --output-format stream-json` | `modelUsage`, `total_cost_usd` — включают помощников; `usage` их **не** включает | `--plugin-dir` или каталог skills; загрузку проверяем по событию `system/init` |
-| cursor-agent | `cursor-agent -p` | проверить | проверить |
-| gemini | `gemini -p`, вывод в JSON | проверить | проверить |
-| opencode | `opencode run` | проверить (есть экспорт сессии) | проверить |
+| claude | `claude -p --output-format stream-json` | `modelUsage`, `total_cost_usd` include subagents; `usage` does **not** | skills folder in `CLAUDE_CONFIG_DIR`; loading verified via the `system/init` event |
+| cursor-agent | `cursor-agent -p` | to check | to check |
+| gemini | `gemini -p`, JSON output | to check | to check |
+| opencode | `opencode run` | to check (session export exists) | to check |
 
-**Авторизация.** Пользователь один раз логинится в каждый CLI на своей машине. Стенд пробрасывает папку с настройками CLI в контейнер только для чтения, токены не читает и не логирует.
+**Auth.** The user logs into each CLI once on their machine. The bench passes credentials to the run without reading or logging them; for `claude`, the token stays outside the container (see §7).
 
-## 4. Повторы
+## 4. Repeats
 
-- По умолчанию N=3 на ячейку, флаг `--repeats`.
-- На 1–3 целях результаты помечаются как предварительные.
+- N=3 per cell by default, flag `--repeats`.
+- Results on 1–3 targets are marked preliminary.
 
-## 5. Скоринг
+## 5. Scoring
 
-**Этап 1. Известные уязвимости — главная метрика, без судьи.** Сначала детерминированно: тот же файл и пересечение строк ±15 или та же функция, плюс семейство CWE. Если не совпало, сверяет LLM-матчер: дешёвая модель сравнивает находку с полем `mechanism` из эталона.
+**Stage 1. Known vulnerabilities: the main metric, no judge.** First deterministic: the same file and an overlap with the fix lines ±15, or the same function, plus the CWE family. If that fails, an LLM matcher compares the finding with the `mechanism` field of the ground truth.
 
-**Этап 2. Дедуп.** Находки всех прогонов одной цели сводятся по первопричине: якорь файл + функция + CWE, затем сравнение механизма (по образцу `mantis-dedupe`).
+**Stage 2. Dedup.** Findings of all runs of one target are grouped by root cause: anchor file + function + CWE, then a comparison of mechanisms (modelled on `mantis-dedupe`).
 
-**Этап 3. Остальные кластеры: реальная проблема или нет.**
-- Каждый кластер размечается один раз на всю матрицу.
-- Метки плеч и раннеров скрыты.
-- Сначала слепая панель из двух дешёвых моделей другого семейства, чем раннер.
-- Дорогой судья подключается только при расхождении панели или если кластер претендует на MEDIUM и выше.
+**Stage 3. Remaining clusters: real or not.**
+- Each cluster is labelled once for the whole matrix.
+- Arm and runner labels are hidden.
+- First a blind panel of two cheap models from a different family than the runner.
+- An expensive judge is called only when the panel disagrees or a cluster claims MEDIUM or higher.
 
-**Severity** ставится по рубрике стенда (на основе `mantis-calibrate`), оценку инструмента не используем.
+**Severity** follows the bench's rubric (based on `mantis-calibrate`); the tool's own rating is not used.
 
-**Калибровка судей:** один раз на размеченном наборе, публикуется согласие (κ).
+**Judge calibration:** once, on a labelled set; the agreement (κ) is published.
 
-## 6. Метрики
+## 6. Metrics
 
-- **Полнота по известным уязвимостям:** среднее ± разброс по повторам и объединение по k повторам.
-- **Точность:** доля кластеров, которые судьи признали реальными. Это оценка, а не истина.
-- **Цена:**
-  - токены, цена, время, вызовы инструментов;
-  - цена одной реальной находки.
-- **График «полнота против цены»** по плечам и раннерам.
+- **Recall on known vulnerabilities:** mean ± spread over repeats, and the union over k repeats.
+- **Precision:** share of clusters the judges consider real. An estimate, not ground truth.
+- **Cost:**
+  - tokens, cost, time, tool calls;
+  - cost per real finding.
+- **Recall-vs-cost chart** per arm and runner.
 
-## 7. Изоляция и воспроизводимость
+## 7. Isolation and reproducibility
 
-- **Контейнер на каждый прогон:**
-  - пользователь без root;
-  - цель смонтирована только для чтения, соседних каталогов нет;
-  - пути внутри нейтральные: `/work/target`, `/work/out`.
-- **Сеть** открыта только до API провайдера раннера (egress-прокси с подстановкой токена, см. ниже). Для claude дополнительно `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
-- **Конфиг на каждый прогон пустой:** без пользовательских настроек, памяти и хуков, кроме тех, что принесло плечо.
-- **`manifest.json` прогона** фиксирует версии раннера, модели и скиллов, коммит цели и флаги.
-- **Сохраняется:** сырой транскрипт, `findings.json`, `usage.json`, `manifest.json`.
+- **One container per run:**
+  - non-root user;
+  - the target mounted read-only, no sibling folders;
+  - neutral paths inside: `/work/target`, `/work/out`.
+- **Network**: only the runner provider's API (an egress proxy that injects the token, see below). For claude also `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
+- **Empty config per run:** no user settings, memory or hooks except those the arm brings.
+- **The run's `manifest.json`** records runner, model and skill versions, the target commit and flags.
+- **Kept:** the raw transcript, `findings.json`, `usage.json`, `manifest.json`.
 
-**Политика исполнения (решение пользователя, 2026-12-04).** По умолчанию плечам доступен Bash, и код цели разрешено собирать и запускать, но только внутри изолированного контейнера прогона:
-- своя внутренняя docker-сеть на прогон; единственный выход — egress-прокси, который пускает только `api.anthropic.com:443`;
-- настоящего токена в контейнере нет: там фиктивный токен, прокси подставляет настоящий; запросы с чужими ключами и к другим хостам отклоняются;
-- цель смонтирована только для чтения, зависимости поставлены заранее (`composer install --no-scripts --no-plugins` и т. п.), писать можно в `/work/out` и `/work/scratch`;
-- настройки claude и скиллы методики — только чтение, их хеши сверяются после прогона;
-- артефакты забираются без симлинков и спецфайлов.
+**Execution policy.** By default arms have Bash, and target code may be built and run, but only inside the run's isolated container:
+- a per-run internal Docker network; the only way out is an egress proxy that allows `api.anthropic.com:443` only;
+- the real token is never in the container: the container holds a dummy token and the proxy swaps in the real one; requests with foreign keys or to other hosts are rejected;
+- the target is mounted read-only, dependencies are installed ahead of time (`composer install --no-scripts --no-plugins` and the like), writes go to `/work/out` and `/work/scratch`;
+- claude settings and the methodology's skills are read-only, and their hashes are checked after the run;
+- artifacts are collected without symlinks and special files.
 
-Политика записывается в `manifest.json` (`execution_policy`, `isolation`). Режим `--isolation host` (без shell, только чтение) остаётся для сравнения; результаты разных режимов в одной таблице не смешиваются. Поднимать дополнительные контейнеры (БД и т. п.) пока нельзя — это отдельное решение.
+The policy is recorded in `manifest.json` (`execution_policy`, `isolation`). `--isolation host` (no shell, read-only) remains for comparison; results of different modes are never mixed in one table. Extra containers (databases etc.) are not allowed yet.
 
-## 8. Запуск (целевой интерфейс)
+## 8. Interface
 
 ```
-arena run   --targets small --runners claude --arms control,cloudflare,mantis-lite --repeats 3
-arena score --run <run-id>
-arena report --run <run-id>
+arena run     --targets small --runners claude --arms control,cloudflare-quick,mantis-lite --repeats 3
+arena score   --run <run-id>
+arena summary --runs <run-id> --out results/<run-id>.md
 ```
 
-## 9. Публикация
+## 9. Publication
 
-Репозиторий приватный до первого полного прогона, потом открывается.
+**In git:**
+- the bench code, `targets.yaml`, arm and runner definitions, prompts;
+- run results (summaries, later judge verdicts) only after a check for secrets and local paths, and subject to the disclosure rule.
 
-**В git:**
-- код стенда, `targets.yaml`, описания плеч и раннеров, промпты;
-- результаты прогонов (`findings.json`, вердикты судей, сводки) — только после проверки на секреты и локальные пути.
+**Not in git:**
+- target snapshots and copies of skills: downloaded at a pinned commit;
+- raw runs and transcripts;
+- any data from private projects.
 
-**Не в git:**
-- снимки целей и копии скиллов: скачиваются по коммиту;
-- транскрипты до проверки;
-- любые данные закрытых проектов.
+## 10. First runs
 
-## 10. Первый прогон
+1. **Smoke:** target `filegator`, runner `claude`, arms `control`, `cloudflare-quick`, `mantis-lite`, N=1. Checks the harness, skill loading, token accounting and the findings format. Done: [results/smoke-docker-20261204.md](results/smoke-docker-20261204.md).
+2. **Small:** targets `tastyigniter-payregister`, `filegator`, `pgedge-rag`; same arms; N=3. Round 1 done: [results/small-20261204.md](results/small-20261204.md).
+3. Stages 2–3 of scoring.
+4. Other runners on the same targets.
 
-1. **Smoke:** цель `filegator`, раннер `claude`, плечи `control`, `cloudflare`, `mantis-lite`, N=1. Проверяем обвязку, загрузку скиллов, учёт токенов и формат findings. ~1 млн токенов.
-2. **Small:** цели `tastyigniter-payregister`, `filegator`, `pgedge-rag`; те же плечи; N=3. 27 прогонов, ~8 млн токенов, 2–3 часа при 3 параллельных.
-3. Скоринг, `RESULTS.md`.
-4. Затем другие раннеры на тех же целях.
+## 11. Open questions
 
-## 11. Открытые вопросы
-
-- Для cursor-agent, gemini и opencode: как подключать скиллы и откуда брать расход.
-- Сетевой фильтр «только API провайдера»: у каждого раннера свои хосты.
-- Лицензия репозитория перед публикацией.
-- Три `TODO verify` в `targets.yaml`: какой коммит взять за `vuln_commit` у fof-oauth, atomic-server и oauthlib.
+- cursor-agent, gemini and opencode: how to install skills and where to get usage.
+- The "provider API only" network filter: each runner has its own hosts.
+- Cost: one smoke run of all three arms costs ~$25 at API list price, ~20× the initial estimate (cache reads dominate the token count).

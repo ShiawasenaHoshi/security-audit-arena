@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Очередь прогонов по одной ячейке. После каждой: stage1, results/*.md, коммит и пуш только results/.
-# Готовые ячейки (manifest со status ok) пропускаются — скрипт можно перезапускать.
-# Останавливается после 3 подряд неудачных ячеек (обычно исчерпан лимит подписки).
+# Run queue, one cell at a time. After each: stage1, results/*.md, commit and push of results/ only.
+# Finished cells (manifest with status ok) are skipped, so the script can be restarted.
+# Stops after 3 failed cells in a row (usually the subscription limit is exhausted).
 set -u
 cd "$(dirname "$0")/.."
 SMALL=${SMALL:-small-20261204}
 POOL=${POOL:-pool-20261204}
-START_AT=${START_AT:-}          # "YYYY-MM-DD HH:MM:SS" UTC: дождаться этого времени
+START_AT=${START_AT:-}          # "YYYY-MM-DD HH:MM:SS" UTC: wait until this time
 ARMS="control mantis-lite cloudflare-quick"
 SMALL_TARGETS="tastyigniter-payregister filegator pgedge-rag"
 POOL_TARGETS="atomic-server oauthlib djangocms-versioning djangocms-moderation fof-oauth domshell rembg"
@@ -17,17 +17,17 @@ if [ -n "$START_AT" ]; then
   while [ "$(date -u +%s)" -lt "$T" ]; do sleep 60; done
 fi
 
-status_of() {  # run target arm rep -> status или пусто
+status_of() {  # run target arm rep -> status or empty
   local m="runs/$1/$2/claude/$3/r$4/manifest.json"
   [ -f "$m" ] && python3 -c "import json;print(json.load(open('$m'))['status'])" 2>/dev/null
 }
 
 publish() {
   uv run arena summary --runs "$SMALL" --out "results/$SMALL.md" \
-    --title "Small 2026-12-04: tastyigniter-payregister, filegator, pgedge-rag × 3 плеча × N повторов" >/dev/null
+    --title "Small 2026-12-04: tastyigniter-payregister, filegator, pgedge-rag × 3 arms × N repeats" >/dev/null
   if [ -d "runs/$POOL" ]; then
     uv run arena summary --runs "$POOL" --out "results/$POOL.md" \
-      --title "Пул 2026-12-04: остальные цели × 3 плеча" >/dev/null
+      --title "Pool 2026-12-04: remaining targets × 3 arms" >/dev/null
   fi
   git add results/ >/dev/null 2>&1
   git commit -q -m "results: $1
@@ -45,7 +45,7 @@ cell() {  # run target arm rep
   st=$(status_of "$1" "$2" "$3" "$4")
   if [ "$st" = "ok" ]; then fails=0; else fails=$((fails + 1)); fi
   publish "$2 $3 r$4 ($st)"
-  if [ "$fails" -ge 3 ]; then echo "[stop] 3 неудачных ячейки подряд: вероятно, исчерпан лимит"; exit 2; fi
+  if [ "$fails" -ge 3 ]; then echo "[stop] 3 failed cells in a row: the limit is probably exhausted"; exit 2; fi
 }
 
 for rep in 1 2 3; do

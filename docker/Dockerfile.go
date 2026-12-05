@@ -1,4 +1,4 @@
-# Go-тулинг поверх базы. Версия Go — под go.mod цели (pgedge-rag: go 1.26.5).
+# Go tooling on top of the base. Go version matches the target's go.mod (pgedge-rag: go 1.26.5).
 FROM golang:1.26.5-bookworm AS go
 FROM arena-base:latest
 COPY --from=go /usr/local/go /usr/local/go

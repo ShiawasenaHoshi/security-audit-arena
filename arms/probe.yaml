@@ -1,4 +1,4 @@
-# Холостой прогон: проверка обвязки (загрузка скиллов, права, учёт токенов). Не для сравнения.
+# Dry run: harness check (skill loading, permissions, token accounting). Not for comparison.
 name: probe
 kind: agent
 skills:

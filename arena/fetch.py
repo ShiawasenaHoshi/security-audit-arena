@@ -1,4 +1,4 @@
-"""Скачивание снимков целей и скиллов по коммиту. Чужой код не исполняется: только tar.gz и распаковка."""
+"""Downloading target snapshots and skills at a pinned commit. No third-party code is executed: tar.gz and extraction only."""
 from __future__ import annotations
 
 import fnmatch
@@ -15,7 +15,7 @@ from .config import ROOT
 SNAPSHOTS = ROOT / "snapshots"
 VENDOR = ROOT / "vendor"
 
-# Удаляются на любой глубине: метаданные VCS и файлы, которые могут подсказать ответ.
+# Removed at any depth: VCS metadata and files that could hint at the answer.
 EXCLUDE_DIRS = {".git", ".hg", ".svn"}
 EXCLUDE_FILES = ["CHANGELOG*", "SECURITY.md", "SECURITY.MD", "security.md"]
 
@@ -43,14 +43,14 @@ def _excluded(rel: PurePosixPath) -> bool:
 
 
 def _extract(data: bytes, dest: Path, keep: list[str] | None) -> int:
-    """Безопасная распаковка: только обычные файлы и каталоги, без ссылок, без выхода за dest.
-    keep — список подпапок (относительно корня репо), остальное отбрасывается."""
+    """Safe extraction: regular files and directories only, no links, nothing outside dest.
+    keep: list of subfolders (relative to the repo root); everything else is dropped."""
     n = 0
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
         for m in tf.getmembers():
             parts = PurePosixPath(m.name).parts
             if len(parts) < 2:
-                continue  # корневой каталог архива <repo>-<sha>/
+                continue  # the archive's root folder <repo>-<sha>/
             rel = PurePosixPath(*parts[1:])
             if rel.is_absolute() or ".." in rel.parts:
                 continue
@@ -68,12 +68,12 @@ def _extract(data: bytes, dest: Path, keep: list[str] | None) -> int:
                 with open(target, "wb") as out:
                     shutil.copyfileobj(f, out)
                 n += 1
-            # симлинки, хардлинки, устройства пропускаются
+            # symlinks, hard links and devices are skipped
     return n
 
 
 def snapshot(target: dict, which: str = "vuln_commit") -> tuple[Path, str]:
-    """Снимок цели в snapshots/<id>-<sha12>/. Возвращает (путь, полный sha)."""
+    """Target snapshot in snapshots/<id>-<sha12>/. Returns (path, full sha)."""
     sha = resolve_sha(target["repo"], target[which])
     dest = SNAPSHOTS / f"{target['id']}-{sha[:12]}"
     marker = dest / ".arena-snapshot.json"
@@ -91,7 +91,7 @@ def snapshot(target: dict, which: str = "vuln_commit") -> tuple[Path, str]:
 
 
 def vendor_skill(src: dict) -> Path:
-    """Скилл из upstream по зафиксированному коммиту в vendor/<owner>-<repo>-<sha12>/."""
+    """A skill from upstream at a pinned commit in vendor/<owner>-<repo>-<sha12>/."""
     repo, sha = src["source"], src["commit"]
     dest = VENDOR / f"{repo.replace('/', '-')}-{sha[:12]}"
     marker = dest / ".arena-vendor.json"
@@ -117,9 +117,9 @@ def _old_ranges(patch: str) -> list[list[int]]:
 
 
 def fix_hunks(target: dict) -> dict[str, dict[str, list[list[int]]]]:
-    """Для каждой GHSA из known[]: {файл: диапазоны строк старой версии}, затронутые её коммитами фикса
-    (fix_commits; дифф против первого родителя). Если fix_commits нет — дифф vuln_commit..fixed_commit.
-    Кэш: snapshots/<id>-<vuln12>-fix-hunks.json (ключ включает vuln_commit и список коммитов)."""
+    """For each GHSA in known[]: {file: line ranges of the old version} touched by its fix commits
+    (fix_commits; diff against the first parent). Without fix_commits: diff vuln_commit..fixed_commit.
+    Cache: snapshots/<id>-<vuln12>-fix-hunks.json (the key includes vuln_commit and the commit list)."""
     key = {k["ghsa"]: list(k.get("fix_commits") or []) for k in target.get("known", [])}
     cache = SNAPSHOTS / f"{target['id']}-{str(target['vuln_commit'])[:12]}-fix-hunks.json"
     if cache.exists():
@@ -133,7 +133,7 @@ def fix_hunks(target: dict) -> dict[str, dict[str, list[list[int]]]]:
             for c in commits:
                 cm = gh_json(f"repos/{repo}/commits/{c}")
                 if len(cm.get("files", [])) >= 300:
-                    print(f"[warn] {ghsa}: коммит {c} затрагивает >=300 файлов, дифф может быть неполным")
+                    print(f"[warn] {ghsa}: commit {c} touches >=300 files, the diff may be incomplete")
                 for f in cm.get("files", []):
                     files.setdefault(f["filename"], []).extend(_old_ranges(f.get("patch")))
         else:

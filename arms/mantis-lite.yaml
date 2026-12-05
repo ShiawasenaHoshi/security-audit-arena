@@ -1,4 +1,4 @@
-# google/mantis, облегчённая цепочка: threat-model -> plan -> researcher -> critic -> review.
+# google/mantis, light chain: threat-model -> plan -> researcher -> critic -> review.
 name: mantis-lite
 kind: agent
 skills:
@@ -10,10 +10,10 @@ skills:
       - skills/mantis-researcher
       - skills/mantis-critic
       - skills/mantis-review
-    extra_files: [schema.json]   # схема находок; кладётся рядом в {out}/mantis/schema.json
+    extra_files: [schema.json]   # findings schema; placed next to it in {out}/mantis/schema.json
 expect_skills: [mantis-threat-model, mantis-plan, mantis-researcher, mantis-critic, mantis-review]
-state_dir: mantis           # папка состояния Mantis внутри {out}
-normalizer: mantis          # переводит workspace/findings/*.json (schema.json Mantis) в схему стенда
+state_dir: mantis           # Mantis state folder inside {out}
+normalizer: mantis          # converts workspace/findings/*.json (Mantis schema.json) to the bench schema
 prompt: |
   Perform one security review pass of the codebase at {target} with the Mantis skills.
   This is a non-interactive run: do not ask questions.

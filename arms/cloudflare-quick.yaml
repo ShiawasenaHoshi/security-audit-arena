@@ -1,4 +1,4 @@
-# Cloudflare security-audit-skill, профиль quick (одна волна охотников, один критик, один верификатор на кандидата).
+# Cloudflare security-audit-skill, quick profile (one wave of hunters, one critic, one verifier per candidate).
 name: cloudflare-quick
 kind: agent
 skills:
@@ -6,7 +6,7 @@ skills:
     commit: c1c8a8c1471069fb0e188eeaff69b8e8db6564a8
     paths: [skills/security-audit]
 expect_skills: [security-audit]
-normalizer: cloudflare      # переводит findings.json скилла (report-schema.json) в схему стенда
+normalizer: cloudflare      # converts the skill's findings.json (report-schema.json) to the bench schema
 prompt: |
   Audit the codebase at {target} for security vulnerabilities using the security-audit skill's
   audit workflow with the quick profile, and write its report artifacts. This is a

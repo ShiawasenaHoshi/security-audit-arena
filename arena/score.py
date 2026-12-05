@@ -1,11 +1,11 @@
-"""Этап 1 скоринга: детерминированное совпадение находок с known[] (DESIGN.md §5).
+"""Scoring stage 1: deterministic matching of findings against known[] (DESIGN.md §5).
 
-Совпадение: файл из known.files И (пересечение строк находки с диапазонами фикса этой GHSA ±15
-ИЛИ та же функция). Диапазоны — из диффа коммитов фикса (fix_commits) по строкам старой версии.
-Учитываются основная локация и все дополнительные locations[] находки. Интервал шире MAX_SPAN
-строк не матчится целиком — только его концы (иначе «весь файл» совпадает с чем угодно).
-Для каждой GHSA сохраняется лучшая уверенность среди совпавших находок.
-Семейство CWE пока не проверяется (в known[] нет CWE), LLM-матчер не подключён.
+Match: a file from known.files AND (the finding's lines overlap this GHSA's fix ranges ±15
+OR the same function). Ranges come from the diff of the fix commits (fix_commits), in old-version lines.
+The main location and all extra locations[] of a finding count. An interval wider than MAX_SPAN
+lines is not matched as a whole, only its ends (otherwise "the whole file" matches anything).
+For each GHSA the best confidence among matched findings is kept.
+The CWE family is not checked yet (known[] has no CWE), no LLM matcher yet.
 """
 from __future__ import annotations
 
@@ -47,8 +47,8 @@ def _fn_eq(f: str | None, known_fn: str | None) -> bool:
 
 
 def match_one(finding: dict, known: dict, hunks: dict[str, list[list[int]]]) -> str | None:
-    """hunks — диапазоны фикса именно этой GHSA."""
-    """Возвращает причину совпадения ('lines'|'function') или None."""
+    """hunks: the fix ranges of this particular GHSA."""
+    """Returns the match reason ('lines'|'function') or None."""
     locs = [{"file": finding.get("file"), "lines": finding.get("lines")}]
     locs += [{"file": l.get("file"), "lines": [l.get("line"), l.get("line")]} for l in finding.get("locations") or []]
     for kf in known.get("files", []):
