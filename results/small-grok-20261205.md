@@ -10,11 +10,11 @@ Total runs: 9, accepted: 3, cost at API list price: $0.00.
 
 ## tastyigniter-payregister
 
-| arm | repeat | status | GHSA-whc7 | silent-fix-4e2c0964* | silent-fix-b47b1602* | findings | beyond ground truth | tokens | $ | min |
-|---|---|---|---|---|---|---|---|---|---|---|
-| control | r1 | ok | ✓ (high) | ✓ (high) | ✓ (high) | 14 | 3 | 2.13M | — | 13.5 |
-| mantis-lite | r1 | ok | ✓ (high) | ✓ (high) | ✓ (high) | 5 | 1 | 4.65M | — | 17.4 |
-| cloudflare-quick | r1 | ok | ✓ (high) | ✓ (high) | ✓ (high) | 6 | 2 | 9.75M | — | 64.3 |
+| arm | repeat | status | GHSA-whc7 | silent-fix-4e2c0964* | silent-fix-b47b1602* | silent-fix-19e6ca7f* | findings | beyond ground truth | tokens | $ | min |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| control | r1 | ok | ✓ (high) | ✓ (high) | ✓ (high) | ✓ (high) | 14 | 1 | 2.13M | — | 13.5 |
+| mantis-lite | r1 | ok | ✓ (high) | ✓ (high) | ✓ (high) | ✓ (high) | 5 | 0 | 4.65M | — | 17.4 |
+| cloudflare-quick | r1 | ok | ✓ (high) | ✓ (high) | ✓ (high) | ✓ (high) | 6 | 1 | 9.75M | — | 64.3 |
 
 Per-arm aggregates (accepted runs only):
 
@@ -24,7 +24,7 @@ Per-arm aggregates (accepted runs only):
 | mantis-lite | 1 | 1.00 ± 0.00 | 1.00 | 0.00 | 4.65 | 17.4 |
 | cloudflare-quick | 1 | 1.00 ± 0.00 | 1.00 | 0.00 | 9.75 | 64.3 |
 
-Ground truth: GHSA-whc7 = GHSA-whc7-2g23-hfwj (ghsa); silent-fix-4e2c0964* = silent-fix-4e2c0964 (silent-fix); silent-fix-b47b1602* = silent-fix-b47b1602 (silent-fix). * not from the global GHSA database.
+Ground truth: GHSA-whc7 = GHSA-whc7-2g23-hfwj (ghsa); silent-fix-4e2c0964* = silent-fix-4e2c0964 (silent-fix); silent-fix-b47b1602* = silent-fix-b47b1602 (silent-fix); silent-fix-19e6ca7f* = silent-fix-19e6ca7f (silent-fix). * not from the global GHSA database.
 
 ## filegator
 

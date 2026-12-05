@@ -43,6 +43,12 @@ targets:
         class: business-logic/payment
         files: [src/Payments/Stripe.php]
         mechanism: Stripe checkout return URL marks order paid without verifying the checkout session status/ownership
+      - ghsa: silent-fix-19e6ca7f
+        fix_commits: [19e6ca7fa518, 6aba44d66d62]
+        source: silent-fix         # «fix(square): stop charging and refunding 100x the order amount (#71)», 2026-11-25
+        class: business-logic/payment
+        files: [src/Payments/Square.php]
+        mechanism: Square charge and refund amounts are already in minor units but are multiplied by 100 again, so customers are charged and refunded 100x
 
   - id: filegator
     repo: filegator/filegator

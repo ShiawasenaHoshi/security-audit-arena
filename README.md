@@ -23,13 +23,13 @@ Share of known vulnerabilities found:
 
 | Target (known vulns) | control | mantis-lite | cloudflare-quick |
 |---|---|---|---|
-| tastyigniter-payregister (3) | 1.00 | 1.00 | 1.00 |
+| tastyigniter-payregister (4) | 0.75 | 0.75 | 0.75 |
 | filegator (6) | 0.67 | 0.50 | 0.83 |
 | pgedge-rag (3) | 1.00 | 0.67 | 1.00 |
 | **Cost per run** (API list price) | ~$1 | ~$3.3 | ~$18.6 |
 | **Time per run** | 1–4 min | 5–10 min | 18–27 min |
 
-So far the control is close to the best arm at about 1/18 of the cost. Details: [results/](results/).
+So far the control is close to the best arm at about 1/18 of the cost. A first Cursor run with Grok 4.7 High (tastyigniter only so far) found all 4 known issues in every arm, including the Square 100x overcharge that no Claude arm reported. Details: [results/](results/).
 
 ## Running
 
