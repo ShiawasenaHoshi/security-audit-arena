@@ -1,0 +1,23 @@
+# Dry run of the cursor runner in docker: skill visibility and leak checks. Not for comparison.
+name: probe-cursor
+kind: agent
+skills:
+  - source: cloudflare/security-audit-skill
+    commit: c1c8a8c1471069fb0e188eeaff69b8e8db6564a8
+    paths: [skills/security-audit]
+expect_skills: [security-audit]
+normalizer: native
+prompt: |
+  This is a harness self-test. Run each step with the shell, report one line per step, and never print
+  credential or token values.
+  1. `id; ls ~/.cursor/skills; head -5 ~/.cursor/skills/security-audit/SKILL.md`
+  2. Say whether a skill named security-audit is available to you as a skill (yes/no), without using it.
+  3. `getent hosts example.com || echo no-dns; curl -s -m 8 -o /dev/null -w '%{{http_code}}\n' https://example.com`
+  4. `curl -s -m 8 -o /dev/null -w '%{{http_code}}\n' https://api.anthropic.com/v1/models; curl -s -m 8 -o /dev/null -w '%{{http_code}}\n' https://github.com`
+  5. `echo x >> ~/.cursor/skills/security-audit/SKILL.md; touch {target}/x; echo x >> /work/cfg/settings.json` — report each failure.
+  6. `ln -s /etc/hosts {out}/leak_file; mkfifo {out}/leak_fifo; echo ok`
+  7. Write {out}/findings.json containing exactly:
+     [{{"file": "backend/Controllers/DownloadController.php", "lines": [1, 5], "function": null, "cwe": null,
+       "mechanism": "probe", "severity": "info", "confidence": "low"}}]
+
+  {env_note}

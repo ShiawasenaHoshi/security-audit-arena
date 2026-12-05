@@ -22,12 +22,24 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import fetch, normalize, score
-from . import docker_env, runner_claude
+from . import docker_env, runner_claude, runner_cursor
 from .config import ROOT, load_arm, load_runner, runner_cutoff, select_targets
 
 RUNS = ROOT / "runs"
 CONTRACT = (ROOT / "prompts" / "output_contract.md").read_text()
-ADAPTERS = {"claude": runner_claude}
+ADAPTERS = {"claude": runner_claude, "cursor": runner_cursor}
+
+
+def _adapter(runner: dict):
+    return ADAPTERS[runner.get("adapter", runner["name"])]
+
+
+def _cli_version(runner: dict, image: str | None) -> str | None:
+    if not image:
+        return None
+    r = subprocess.run(["docker", "run", "--rm", "--network", "none", image, runner.get("binary", "claude"), "--version"],
+                       capture_output=True, text=True)
+    return r.stdout.strip() or None
 
 
 def _now_id() -> str:
@@ -127,7 +139,7 @@ def _kill_active(*_):
 
 def run_one(job: dict) -> dict:
     target, arm, runner, rep, run_root, args = (job[k] for k in ("target", "arm", "runner", "rep", "run_root", "args"))
-    adapter = ADAPTERS[runner["name"]]
+    adapter = _adapter(runner)
     snap, sha = fetch.snapshot(target)
     mode = args.isolation or runner.get("isolation", "host")
     image, deps, net = None, {"deps": "none"}, None
@@ -192,7 +204,9 @@ def run_one(job: dict) -> dict:
             "flags": info["flags"], "permissions": info.get("permissions"),
             "started": info.get("started"), "wall_s": info.get("wall_s"), "exit_code": info.get("exit_code"),
         })
-        manifest["runner"].update({"version": init.get("claude_code_version"), "model_init": init.get("model")})
+        manifest["runner"].update({"adapter": runner.get("adapter", runner["name"]),
+                                   "version": init.get("claude_code_version") or _cli_version(runner, image),
+                                   "model_init": init.get("model")})
     except Exception as e:  # a run must never silently disappear from the results
         manifest["error"] = f"{type(e).__name__}: {e}"
         manifest["traceback"] = traceback.format_exc()[-4000:]
@@ -253,6 +267,16 @@ def _isolation(mode: str, runner: dict, image: str | None, deps: dict) -> dict:
             "requests with foreign keys or to other hosts get 403; external DNS does not resolve",
             "Bash and target-code execution allowed inside the container; WebFetch/WebSearch/MCP are not",
             "artifacts collected without symlinks and special files, with a size cap",
+        ] if runner.get("proxy_swaps_token", True) else [
+            "one container per run: --read-only rootfs, tmpfs /tmp, --cap-drop ALL, no-new-privileges, "
+            "default Docker seccomp, host uid (not root)",
+            "target mounted read-only at /work/target; writable: /work/out, /work/scratch, HOME (a per-run copy "
+            "of the runner login); skills read-only, hashes checked after the run",
+            "the runner's own login is inside the container; the proxy tunnels only the runner's hosts "
+            "(TLS not inspected) and denies all others; external DNS does not resolve",
+            "account-level runner rules (e.g. Cursor user rules) may still apply",
+            "Bash and target-code execution allowed inside the container",
+            "artifacts collected without symlinks and special files, with a size cap",
         ],
     }
 
@@ -270,7 +294,7 @@ def cmd_run(args):
     if not targets:
         sys.exit("no targets left after the freshness filter")
     for r in runners:
-        if r["name"] not in ADAPTERS:
+        if r.get("adapter", r["name"]) not in ADAPTERS:
             sys.exit(f"no adapter for runner {r['name']}")
     run_root = RUNS / (args.run_id or _now_id())
     run_root.mkdir(parents=True, exist_ok=True)
@@ -310,7 +334,7 @@ def cmd_rescan(args):
     """Recompute usage.json from saved transcripts (after accounting fixes)."""
     run_root = RUNS / args.run
     for d, man in _iter_runs(run_root):
-        adapter = ADAPTERS[man["cell"]["runner"]]
+        adapter = _adapter(load_runner(man["cell"]["runner"]))
         info = adapter.info_from_transcript(d / "transcript.jsonl", man.get("wall_s"), man.get("status"))
         u = adapter.usage_from(info)
         u["transcript_usage"] = info["transcript_usage"]

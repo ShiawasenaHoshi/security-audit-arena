@@ -4,13 +4,14 @@ A reproducible test bench for comparing AI security-audit methodologies (skills,
 
 The question it answers: does a methodology such as Google's Mantis skills or Cloudflare's security-audit-skill find more real vulnerabilities than the bare model, and at what cost?
 
-Status: early. One runner (`claude`), three arms, stage-1 scoring. Design: [DESIGN.md](DESIGN.md). Target pool: [targets.yaml](targets.yaml).
+Status: early. Two runners (`claude`, `cursor-grok`), three arms, stage-1 scoring. Design: [DESIGN.md](DESIGN.md). Target pool: [targets.yaml](targets.yaml).
 
 ## How it works
 
 - **Targets** are public projects at the commit *before* a security fix that was published after the model's training cutoff, so the model cannot know the answer. Ground truth is the set of known vulnerabilities: GitHub advisories (GHSA), repo-only advisories and silent security fixes.
 - **Arms** are the compared variants. All arms in a cell use the same model, the same effort, the same inputs (no repo name, no commit) and the same budget. The only difference is the methodology.
 - **Isolation**: every run gets its own Docker container. The target is mounted read-only, the agent has Bash and may execute target code inside the container, and the only way out is an egress proxy that allows the model API only. The real token never enters the container: the agent holds a dummy token and the proxy swaps it.
+- **Runners**: `claude` (Claude Code) and `cursor-grok` (Cursor CLI with Grok 4.7). Both use a subscription login, no API keys. For `cursor-grok` the proxy cannot swap credentials, so a per-run copy of the Cursor login is inside the container and the proxy tunnels only Cursor's hosts.
 - **Accounting** uses `modelUsage` and `total_cost_usd` from Claude Code's result event, which include subagents. (The `usage` field does not.)
 - **Scoring, stage 1**: a finding matches a known vulnerability if it hits the same file and overlaps the fix's lines ±15, or names the same function.
 
@@ -47,6 +48,8 @@ uv run arena summary --runs <run-id> --out results/<run-id>.md
 - `--isolation docker|host`: `docker` by default; `host` means no shell, read-only.
 - Dry run of the harness: `--arms probe-docker --model claude-haiku-5-5 --max-budget-usd 0.5` (or `--arms probe --isolation host`).
 
+Cursor login (once): `scripts/cursor_login.sh`, then open the printed URL. The login is stored in `~/.config/security-audit-arena/cursor-home`, outside the repo.
+
 Requires Docker. Images `arena-base`, `arena-php`, `arena-go` are built from `docker/` on first use; the egress proxy is `mitmproxy/mitmproxy:12.3.1`.
 
 ## Layout
@@ -66,6 +69,7 @@ If an arm reports something that matches no advisory and no silent fix, it may b
 
 ## Limitations
 
+- `cursor-grok`: the Cursor login is inside the container (egress limited to Cursor's hosts); cursor-agent reports tokens but no cost; skill loading is checked by use in the transcript, not by an init event; account-level Cursor user rules still apply.
 - Tooling images exist only for PHP and Go; Rust and Python targets need their own images.
 - Code running in the container can spend subscription quota through the proxy (the dummy token works for the API), but cannot exfiltrate the token or send data with a foreign key.
 - No disk quota on `/work/out` and `/work/scratch`.

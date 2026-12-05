@@ -4,6 +4,9 @@
 - The agent container holds a dummy token ARENA_DUMMY_TOKEN; the proxy requires exactly that token
   and swaps it for the real one from /run/secrets/claude_token. Any other key
   (Authorization/x-api-key) gets 403: data cannot be sent out through the API with a foreign key.
+- Hosts from ARENA_PASSTHRU (exact names, or suffixes starting with ".") are tunnelled without TLS
+  interception (mitmproxy ignore_hosts) and without token swapping: used for runners whose protocol
+  cannot be re-authenticated at the proxy (cursor-agent). Everything else is still denied.
 - Responses are streamed (SSE).
 Logs one line per request: allow/deny host path.
 """
@@ -12,9 +15,18 @@ import os
 from mitmproxy import http
 
 ALLOW = {h.strip().lower() for h in os.environ.get("ARENA_ALLOW", "api.anthropic.com").split(",") if h.strip()}
+PASSTHRU = {h.strip().lower() for h in os.environ.get("ARENA_PASSTHRU", "").split(",") if h.strip()}
 DUMMY = os.environ["ARENA_DUMMY_TOKEN"]
-with open("/run/secrets/claude_token") as f:
-    REAL = f.read().strip()
+try:
+    with open("/run/secrets/claude_token") as f:
+        REAL = f.read().strip()
+except OSError:
+    REAL = ""
+
+
+def _passthru(host: str) -> bool:
+    host = host.lower()
+    return any(host == p or (p.startswith(".") and host.endswith(p)) for p in PASSTHRU)
 
 
 def _deny(flow: http.HTTPFlow, why: str):
@@ -23,8 +35,11 @@ def _deny(flow: http.HTTPFlow, why: str):
 
 
 def http_connect(flow: http.HTTPFlow):
-    if flow.request.host.lower() not in ALLOW or flow.request.port != 443:
+    host = flow.request.host.lower()
+    if flow.request.port != 443 or (host not in ALLOW and not _passthru(host)):
         _deny(flow, "connect")
+    elif _passthru(host):
+        print(f"allow-tunnel {host}", flush=True)
 
 
 def request(flow: http.HTTPFlow):
@@ -33,7 +48,7 @@ def request(flow: http.HTTPFlow):
         return _deny(flow, "host")
     if "x-api-key" in h.headers:
         return _deny(flow, "foreign-api-key")
-    if h.headers.get("authorization", "") != f"Bearer {DUMMY}":
+    if not REAL or h.headers.get("authorization", "") != f"Bearer {DUMMY}":
         return _deny(flow, "foreign-auth")
     h.headers["authorization"] = f"Bearer {REAL}"
     print(f"allow {h.method} {h.pretty_host} {h.path.split('?')[0][:80]}", flush=True)

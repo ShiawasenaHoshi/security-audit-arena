@@ -95,7 +95,7 @@ Each runner is described by `runners/<name>.yaml`:
 | Runner | Launch | Usage | Skills |
 |---|---|---|---|
 | claude | `claude -p --output-format stream-json` | `modelUsage`, `total_cost_usd` include subagents; `usage` does **not** | skills folder in `CLAUDE_CONFIG_DIR`; loading verified via the `system/init` event |
-| cursor-agent | `cursor-agent -p` | to check | to check |
+| cursor-agent (`cursor-grok`) | `cursor-agent -p --output-format stream-json --force` in docker | `result.usage` (tokens, no cost) | personal skills in `~/.cursor/skills` (read-only mount); use checked in the transcript |
 | gemini | `gemini -p`, JSON output | to check | to check |
 | opencode | `opencode run` | to check (session export exists) | to check |
 
@@ -179,6 +179,7 @@ arena summary --runs <run-id> --out results/<run-id>.md
 
 ## 11. Open questions
 
-- cursor-agent, gemini and opencode: how to install skills and where to get usage.
+- gemini and opencode: how to install skills and where to get usage.
+- cursor-agent: account-level user rules cannot be disabled; whether `result.usage` includes subagents is undocumented.
 - The "provider API only" network filter: each runner has its own hosts.
 - Cost: one smoke run of all three arms costs ~$25 at API list price, ~20× the initial estimate (cache reads dominate the token count).

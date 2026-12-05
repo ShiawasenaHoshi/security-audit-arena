@@ -59,8 +59,14 @@ def _dummy_token() -> str:
 
 
 def _token_file(runner: dict) -> Path:
-    """File with the real token for the proxy (mounted into the proxy read-only)."""
+    """File with the real claude token for the proxy (mounted into the proxy read-only).
+    Runners that do not swap tokens at the proxy (cursor) get an empty file."""
     import os
+    if not runner.get("proxy_swaps_token", True):
+        STATE.mkdir(exist_ok=True)
+        p = STATE / "proxy_token_empty"
+        p.write_text("")
+        return p
     env = os.environ.get(runner.get("token_env", "CLAUDE_CODE_OAUTH_TOKEN"))
     if env:
         STATE.mkdir(exist_ok=True)
@@ -76,32 +82,42 @@ def _token_file(runner: dict) -> Path:
 
 def proxy_info(runner: dict) -> dict:
     d = runner.get("docker") or {}
-    return {"image": PROXY_IMAGE, "image_id": image_id(PROXY_IMAGE), "egress_allow": d.get("egress_allow"),
-            "auth": "the proxy injects the token; the agent container holds only a dummy token; foreign keys get 403"}
+    info = {"image": PROXY_IMAGE, "image_id": image_id(PROXY_IMAGE), "egress_allow": d.get("egress_allow"),
+            "egress_passthru": d.get("egress_passthru")}
+    info["auth"] = ("the proxy injects the token; the agent container holds only a dummy token; foreign keys get 403"
+                    if runner.get("proxy_swaps_token", True) else
+                    "no token swap: the runner's own login is inside the container; egress limited to the "
+                    "runner's hosts (TLS tunnelled, not inspected)")
+    return info
 
 
 def ensure_proxy(runner: dict):
     """Starts the egress proxy (mitmproxy + docker/inject_auth.py addon) unless it already runs with the same settings."""
     d = runner.get("docker") or {}
     allow = ",".join(d.get("egress_allow", ["api.anthropic.com"]))
+    passthru = ",".join(d.get("egress_passthru", []))
+    ignore = "|".join(("^(.+\\.)?" + h.lstrip(".").replace(".", "\\.") + ":443$") if h.startswith(".")
+                      else ("^" + h.replace(".", "\\.") + ":443$") for h in d.get("egress_passthru", []))
     if not _image_exists(PROXY_IMAGE):
         r = _run(["docker", "pull", "-q", PROXY_IMAGE])
         if r.returncode:
             raise SystemExit(f"failed to pull {PROXY_IMAGE}: {r.stderr}")
     st = _run(["docker", "inspect", "-f", "{{.State.Running}} {{range .Config.Env}}{{.}};{{end}}", PROXY_NAME])
     if st.returncode == 0 and st.stdout.startswith("true") and f"ARENA_ALLOW={allow};" in st.stdout \
-            and f"ARENA_DUMMY_TOKEN={_dummy_token()};" in st.stdout:
+            and f"ARENA_DUMMY_TOKEN={_dummy_token()};" in st.stdout and f"ARENA_PASSTHRU={passthru};" in st.stdout:
         return
     _run(["docker", "rm", "-f", PROXY_NAME])
     conf = STATE / "mitm"
     conf.mkdir(parents=True, exist_ok=True)
     r = _run(["docker", "run", "-d", "--name", PROXY_NAME, "--network", "bridge", "--restart", "unless-stopped",
               "-e", f"ARENA_ALLOW={allow}", "-e", f"ARENA_DUMMY_TOKEN={_dummy_token()}",
+              "-e", f"ARENA_PASSTHRU={passthru}",
               "-v", f"{conf}:/home/mitmproxy/.mitmproxy",
               "-v", f"{DOCKER_DIR / 'inject_auth.py'}:/addon/inject_auth.py:ro",
               "-v", f"{_token_file(runner)}:/run/secrets/claude_token:ro",
               PROXY_IMAGE, "mitmdump", "--listen-port", "3128", "-s", "/addon/inject_auth.py",
-              "--set", "connection_strategy=lazy", "--set", "flow_detail=0"])
+              "--set", "connection_strategy=lazy", "--set", "flow_detail=0"]
+             + (["--set", f"ignore_hosts={ignore}"] if ignore else []))
     if r.returncode:
         raise SystemExit(f"failed to start {PROXY_NAME}: {r.stderr}")
     import time
