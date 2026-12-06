@@ -9,5 +9,6 @@ RUN curl -fsSL -o /tmp/codeql.tar.gz \
       "https://github.com/github/codeql-action/releases/download/codeql-bundle-v${CODEQL_VERSION}/codeql-bundle-linux64.tar.gz" \
     && echo "${CODEQL_SHA256}  /tmp/codeql.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/codeql.tar.gz -C /opt && rm /tmp/codeql.tar.gz && chmod -R a+rX /opt/codeql && /opt/codeql/codeql version
-ENV PATH=/opt/codeql:$PATH \
+# appended, not prepended: /opt/codeql/go is a directory and must not shadow the go binary (make would fail)
+ENV PATH=$PATH:/opt/codeql \
     GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOCACHE=/tmp/go-cache GOPATH=/tmp/go GOMODCACHE=/tmp/go/pkg/mod

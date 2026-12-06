@@ -32,7 +32,7 @@ Share of known vulnerabilities found:
 
 So far the control is close to the best arm at about 1/18 of the cost. A first Cursor run with Grok 4.7 High (tastyigniter only so far) found all 4 known issues in every arm, including the Square 100x overcharge that no Claude arm reported. Details: [results/](results/).
 
-Static analyzers on the same three targets found none of the 13 known vulnerabilities: Semgrep CE (PHP and Go rules), Psalm taint analysis (PHP), gosec and CodeQL `go-security-extended` (Go) reported 12 findings in total, none of them a known issue, in 2–70 seconds each. The known issues here are business logic, authorization and race conditions, which rule-based tools do not model. [results/sast-20261206.md](results/sast-20261206.md).
+Static analyzers on the same three targets found 1 of the 13 known vulnerabilities. Psalm taint analysis with the Symfony plugin found the LDAP filter injection in filegator (GHSA-h3qf). Semgrep CE (PHP and Go rules), gosec and CodeQL `go-security-extended` (Go) found none. In total they reported 13 findings in 2–120 seconds per run. Most known issues here are business logic, authorization and race conditions, which rule-based tools do not model. [results/sast-20261206.md](results/sast-20261206.md).
 
 ## Running
 
@@ -85,7 +85,7 @@ If an arm reports something that matches no advisory and no silent fix, it may b
 ## Limitations
 
 - `cursor-grok`: the Cursor login is inside the container (egress limited to Cursor's hosts); cursor-agent reports tokens but no cost; skill loading is checked by use in the transcript, not by an init event; account-level Cursor user rules still apply.
-- Tool arms report raw rule hits without triage, so their "beyond ground truth" counts are not comparable with the agent arms. Psalm on a target without installed dependencies (`deps: false`) sees no framework types, which limits taint tracking.
+- Tool arms report raw rule hits without triage, so their "beyond ground truth" counts are not comparable with the agent arms. Psalm needs a framework source model to see request input: the Symfony plugin is used; there is no offline Laravel model, and on a target without installed dependencies (`deps: false`) Psalm sees no framework types at all.
 - Tooling images exist only for PHP and Go; Rust and Python targets need their own images.
 - Code running in the container can spend subscription quota through the proxy (the dummy token works for the API), but cannot exfiltrate the token or send data with a foreign key.
 - No disk quota on `/work/out` and `/work/scratch`.
