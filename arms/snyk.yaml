@@ -1,0 +1,23 @@
+# Snyk Code (optional, NOT part of the published baseline).
+# - Needs the user's own Snyk login (scripts/snyk_login.sh); the bench never creates accounts or logs in.
+# - Uploads the target's code to Snyk's cloud: the container's only way out is its own egress proxy
+#   that tunnels *.snyk.io and denies everything else.
+# - Snyk's Terms of Service (§2(i)) prohibit "benchmarking activities" and (§7.1) treat performance-test
+#   results as Snyk confidential information: do not publish results of this arm without Snyk's written permission.
+name: snyk
+kind: tool
+tool: snyk-code
+languages: [php, go]
+image: arena-tool-snyk:1.1305.2
+pins: {snyk_cli: 1.1305.2}
+license: "proprietary SaaS; ToS prohibit benchmarking (see DESIGN.md)"
+publish: false
+egress_passthru: [.snyk.io, snyk.io]
+login_home: ~/.config/security-audit-arena/snyk-home
+login_script: scripts/snyk_login.sh
+login_persist: [.config/configstore/snyk.json]   # credential file; also used to redact the token from run files
+version_cmd: [snyk, --version]
+command: [snyk, code, test, "{target}", "--sarif-file-output={out}/results.sarif"]
+# 0: no issues; 1: issues found
+ok_exit_codes: [0, 1]
+normalizer: sarif

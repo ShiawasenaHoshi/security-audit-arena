@@ -1,0 +1,42 @@
+# Psalm taint analysis for PHP (sources: request data; sinks: SQL, shell, file, HTML, include, …).
+# The target has no psalm.xml (and is read-only), so a neutral config is written to /work/scratch:
+# all PHP files under the target except vendor/ and node_modules/, the target's own composer autoloader if present.
+name: psalm
+kind: tool
+tool: psalm
+languages: [php]
+image: arena-tool-psalm:6.16.1
+pins: {psalm: 6.16.1}
+license: MIT
+version_cmd: [psalm, --version]
+command:
+  - sh
+  - -c
+  - |
+    set -e
+    cat > {scratch}/psalm.xml <<'XML'
+    <?xml version="1.0"?>
+    <psalm errorLevel="8" resolveFromConfigFile="false" findUnusedCode="false" findUnusedBaselineEntry="false"
+           cacheDirectory="/tmp/psalm-cache">
+      <projectFiles>
+        <directory name="{target}"/>
+        <ignoreFiles allowMissingFiles="true">
+          <directory name="{target}/vendor"/>
+          <directory name="{target}/node_modules"/>
+        </ignoreFiles>
+      </projectFiles>
+    </psalm>
+    XML
+    # Psalm refuses to run without a composer autoloader. Targets with deps: false have none, so the
+    # analysis root is then a stub folder with an empty autoloader (projectFiles stay absolute).
+    root={target}
+    if [ ! -f {target}/vendor/autoload.php ]; then
+      root={scratch}/stub-root; mkdir -p $root/vendor
+      printf '<?php\n' > $root/vendor/autoload.php
+      echo '{{"name": "arena/target", "require": {{}}}}' > $root/composer.json
+    fi
+    psalm -c {scratch}/psalm.xml --root=$root --taint-analysis --no-cache --no-progress --monochrome \
+      --threads={cpus} --report={out}/results.sarif
+# 0: nothing found; 2: issues found
+ok_exit_codes: [0, 2]
+normalizer: sarif

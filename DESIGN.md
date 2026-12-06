@@ -70,7 +70,7 @@ Each arm is described by `arms/<name>.yaml`. The contract is the same for all:
 
 How a skill is installed into a given runner is the runner adapter's job. If a runner does not understand the `SKILL.md` format, the methodology is passed in the prompt, and this is recorded in `manifest.json`.
 
-**A tool arm** defines the launch command and an adapter that converts its output to `findings.json`.
+**A tool arm** (`kind: tool`) defines the launch command and an adapter that converts its output to `findings.json`. See §2a.
 
 **`findings.json` schema:** `file`, `lines`, `function`, `cwe`, `mechanism`, `severity`, `confidence`. If a methodology writes its own report format, a normalizer converts it to the schema without adding or dropping findings.
 
@@ -82,6 +82,37 @@ How a skill is installed into a given runner is the runner adapter's job. If a r
 - the same cost or time ceiling.
 
 **Control ×k at equal cost.** The union of findings of k control runs, with k chosen so that their total cost ≈ one run of the methodology. It is computed from repeats that already exist and needs no extra runs. The bench's main question: is a methodology better than several control runs for the same money?
+
+## 2a. Tool arms: static analyzers as a non-LLM baseline
+
+Classic static analyzers answer a second baseline question: does an LLM arm find more than the free tools a team would run anyway? They run through the same harness and are scored by the same stage 1.
+
+**Mechanics.**
+- A tool arm is `arms/<name>.yaml` with `kind: tool`: a Docker image, a command, the target languages it applies to, an optional rule pack, and `normalizer: sarif`.
+- It pairs with the pseudo-runner `tool` (`runners/tool.yaml`, adapter `arena/runner_tool.py`): `arena run --runners tool --arms semgrep,psalm,gosec,codeql`. Agent arms never pair with `tool` and tool arms never pair with an LLM runner; mixed invocations skip invalid pairs. A tool arm runs only on targets of its `languages`.
+- Same container contract as agent runs: target read-only at `/work/target`, output to `/work/out`, scratch `/work/scratch`, rule pack read-only at `/work/rules`; read-only rootfs, `--cap-drop ALL`, no-new-privileges, non-root, resource limits. Target dependencies are installed beforehand exactly as for agent runs (composer / `go mod vendor`, scripts disabled), so type resolution and autoloading work.
+- **Network: `--network none`.** Tools run offline: local rules only, no registry, no login, `--metrics=off`. The only exception is an arm that needs a vendor cloud (`egress_passthru`, i.e. snyk): it gets a per-cell internal network and its own egress proxy container (`arena-egress-<arm>`) tunnelling only the vendor's hosts; the agent runners' proxy is never reconfigured.
+- The `sarif` normalizer maps each SARIF result to one finding: primary location → `file`/`lines`/`function`; further primary locations → `locations[]`; taint-path steps and related locations (e.g. CodeQL's taint source) → `flow_locations[]`, kept for reference but not matched by stage 1. A source or an intermediate step is not where the tool claims the bug is: in the first run, a CodeQL allocation-size finding "matched" an info-disclosure advisory only because its taint source (request decoding) lay next to that advisory's fix; CWE from rule tags, CodeQL `external/cwe/...` tags or gosec's CWE taxonomy; severity from `security-severity` or the SARIF level; confidence from the rule's `precision`/`confidence` (default medium); `mechanism` = rule id + rule description + message. Suppressed results go to `dropped[]`. Nothing is filtered by severity.
+- `manifest.json` → `tool`: tool name and version (from the image), image id, platform, exact command, rule-pack source/commit/paths, pins, license. `usage.json`: 0 tokens, $0, wall time.
+- Tools are deterministic: one repeat per cell is enough.
+
+**Freeze date.** A rule written for a specific CVE would leak the answer just as model training does. So every tool release, rule-pack commit and query bundle is the last one published on or before the runner cutoff (`runners/tool.yaml`: `cutoff: 2026-06-30`); all current targets were fixed later.
+
+**Choice of tools** (current targets: two PHP, one Go):
+
+| Arm | Languages | Version (≤ 2026-06-30) | Why | License |
+|---|---|---|---|---|
+| `semgrep` | php, go | Semgrep CE 1.168.0; rules `semgrep/semgrep-rules` @ `d41fb34c` (2026-06-17), the target language's whole folder | the most common free multi-language SAST; CE runs fully offline | engine LGPL-2.1; rules under the Semgrep Rules License v1.0: use is allowed, distribution and offering them as a service are not. The rules are fetched at run time into `vendor/` (git-ignored) and never committed or published; results show only counts |
+| `psalm` | php | Psalm 6.16.1, `--taint-analysis` | the only maintained free PHP analyzer with real inter-procedural taint tracking (sources → SQL/shell/file/HTML/include sinks). PHPStan was considered and left out: it is a type checker with no security rules or taint analysis | MIT |
+| `gosec` | go | gosec v2.27.1, all rules | the standard free Go security linter (golangci-lint ships it) | Apache-2.0 |
+| `codeql` | go | CodeQL bundle v2.25.6, `go-security-extended` suite | the strongest free dataflow engine; no PHP support | GitHub CodeQL Terms and Conditions, see below |
+| `snyk` (optional) | php, go | Snyk CLI 1.1305.2, `snyk code test` | a commercial SAST with a free tier | proprietary SaaS, see below |
+
+Not included: Progpilot (PHP taint, little maintenance), govulncheck (dependency CVEs, not code bugs; needs the vuln DB), SonarQube Community (needs a server; its PHP/Go security rules are mostly in paid editions).
+
+**CodeQL license.** The CodeQL CLI is free for analysing OSI-licensed open-source code and for academic research. Automated database creation (CI/CD-like runs) is covered when the open-source codebase is hosted and maintained on GitHub.com; the terms also forbid redistributing the CLI or offering it as a hosted service, and they have no clause against publishing benchmark results. All targets are public OSI-licensed projects hosted on GitHub.com, so the arm is in scope; the bundle is downloaded at image build time and never redistributed. The pre-freeze bundle is x86_64-only, so on arm64 hosts it runs under emulation (`platform: linux/amd64`), which makes it slow but does not change results. CodeQL does not support PHP, so it covers only Go targets.
+
+**Snyk.** Snyk Code needs the user's own Snyk account and uploads the target's code to Snyk's cloud. The bench prepares it like the Cursor runner: `scripts/snyk_login.sh` runs `snyk auth --auth-type=token` inside the arm's image with HOME in `~/.config/security-audit-arena/snyk-home` (outside the repo; token flow because a container cannot receive OAuth's localhost callback); each run gets its own copy of that folder; the cell's egress proxy tunnels only `*.snyk.io`; the stored token is redacted from run files. However, Snyk's Terms of Service prohibit using the services to perform "benchmarking activities" (§2(i)) and treat performance-test results as Snyk's confidential information (§7.1). The arm is therefore marked `publish: false`: `arena summary` leaves it out, and it is not part of the published baseline unless Snyk gives written permission. The free plan also limits Snyk Code to 100 tests a month.
 
 ## 3. Runners
 
@@ -98,6 +129,7 @@ Each runner is described by `runners/<name>.yaml`:
 | cursor-agent (`cursor-grok`) | `cursor-agent -p --output-format stream-json --force` in docker | `result.usage` (tokens, no cost) | personal skills in `~/.cursor/skills` (read-only mount); use checked in the transcript |
 | gemini | `gemini -p`, JSON output | to check | to check |
 | opencode | `opencode run` | to check (session export exists) | to check |
+| tool (`tool`) | the arm's command in the arm's image, see §2a | none: 0 tokens, $0, wall time | n/a (rule packs mounted at `/work/rules`) |
 
 **Auth.** The user logs into each CLI once on their machine. The bench passes credentials to the run without reading or logging them; for `claude`, the token stays outside the container (see §7).
 
@@ -137,7 +169,7 @@ Each runner is described by `runners/<name>.yaml`:
   - non-root user;
   - the target mounted read-only, no sibling folders;
   - neutral paths inside: `/work/target`, `/work/out`.
-- **Network**: only the runner provider's API (an egress proxy that injects the token, see below). For claude also `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
+- **Network**: tool arms run with `--network none` (§2a). Agent runs: only the runner provider's API (an egress proxy that injects the token, see below). For claude also `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
 - **Empty config per run:** no user settings, memory or hooks except those the arm brings.
 - **The run's `manifest.json`** records runner, model and skill versions, the target commit and flags.
 - **Kept:** the raw transcript, `findings.json`, `usage.json`, `manifest.json`.
@@ -174,8 +206,9 @@ arena summary --runs <run-id> --out results/<run-id>.md
 
 1. **Smoke:** target `filegator`, runner `claude`, arms `control`, `cloudflare-quick`, `mantis-lite`, N=1. Checks the harness, skill loading, token accounting and the findings format. Done: [results/smoke-docker-20261204.md](results/smoke-docker-20261204.md).
 2. **Small:** targets `tastyigniter-payregister`, `filegator`, `pgedge-rag`; same arms; N=3. Round 1 done: [results/small-20261204.md](results/small-20261204.md).
-3. Stages 2–3 of scoring.
-4. Other runners on the same targets.
+3. **Static analyzers** (tool arms, §2a): `semgrep`, `psalm`, `gosec`, `codeql` on the same targets, N=1: recall 0 on all three targets. Done: [results/sast-20261206.md](results/sast-20261206.md).
+4. Stages 2–3 of scoring.
+5. Other runners on the same targets.
 
 ## 11. Open questions
 

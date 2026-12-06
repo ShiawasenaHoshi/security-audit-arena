@@ -1,0 +1,19 @@
+# Semgrep CE with the community rules (semgrep/semgrep-rules), offline: local rules only, no registry, no login,
+# no metrics, --network none. All rules for the target's language (security and audit rules, not only p/default).
+name: semgrep
+kind: tool
+tool: semgrep
+languages: [php, go]
+image: arena-tool-semgrep:1.168.0
+pins: {semgrep: 1.168.0}
+license: "engine LGPL-2.1; rules: Semgrep Rules License v1.0 (fetched at run time into vendor/, never committed or redistributed)"
+rules:
+  source: semgrep/semgrep-rules
+  commit: d41fb34cf74466e2878af5f268ebf54466a04541   # last commit on or before 2026-06-30 (2026-06-17)
+  paths: [php, go]
+version_cmd: [semgrep, --version]
+command: [semgrep, scan, --config, "{rules}/{language}", --metrics=off, --disable-version-check,
+          --no-git-ignore, --timeout, "60", --jobs, "{cpus}", --sarif, --output, "{out}/results.sarif", "{target}"]
+ok_exit_codes: [0]
+normalizer: sarif
+env: {SEMGREP_ENABLE_VERSION_CHECK: "0", SEMGREP_SEND_METRICS: "off", XDG_CONFIG_HOME: /tmp}
