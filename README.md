@@ -27,10 +27,11 @@ Share of known vulnerabilities found:
 | tastyigniter-payregister (4) | 0.75 | 0.75 | 0.75 |
 | filegator (6) | 0.67 | 0.50 | 0.83 |
 | pgedge-rag (3) | 1.00 | 0.67 | 1.00 |
-| **Cost per run** (API list price) | ~$1 | ~$3.3 | ~$18.6 |
-| **Time per run** | 1–4 min | 5–10 min | 18–27 min |
+| *Grok 4.7 High via Cursor:* tastyigniter / filegator / pgedge | 1.00 / 0.67 / 1.00 | 1.00 / blocked¹ / 0.67 | 1.00 / 0.67 / 1.00 |
+| **Claude cost per run** (API list price) | ~$1 | ~$3.3 | ~$18.6 |
+| **Claude time per run** | 1–4 min | 5–10 min | 18–27 min |
 
-So far the control is close to the best arm at about 1/18 of the cost. A first Cursor run with Grok 4.7 High (tastyigniter only so far) found all 4 known issues in every arm, including the Square 100x overcharge that no Claude arm reported. Details: [results/](results/).
+So far the control is close to the best arm at about 1/18 of the cost. Grok found the Square 100x overcharge (tastyigniter) that no Claude arm reported. ¹ The provider's content filter blocked the Mantis run on filegator. Grok runs take 3–5× longer; Cursor reports no cost. Details: [results/](results/).
 
 Static analyzers on the same three targets found 1 of the 13 known vulnerabilities. Psalm taint analysis with the Symfony plugin found the LDAP filter injection in filegator (GHSA-h3qf). Semgrep CE (PHP and Go rules), gosec and CodeQL `go-security-extended` (Go) found none. In total they reported 13 findings in 2–120 seconds per run. Most known issues here are business logic, authorization and race conditions, which rule-based tools do not model. [results/sast-20261206.md](results/sast-20261206.md).
 
