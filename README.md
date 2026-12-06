@@ -4,7 +4,7 @@ A reproducible test bench for comparing AI security-audit methodologies (skills,
 
 The question it answers: does a methodology such as Google's Mantis skills or Cloudflare's security-audit-skill find more real vulnerabilities than the bare model, and at what cost?
 
-Status: early. Two LLM runners (`claude`, `cursor-grok`), three agent arms, four static-analyzer arms (a non-LLM baseline), stage-1 scoring. Design: [DESIGN.md](DESIGN.md). Target pool: [targets.yaml](targets.yaml).
+Status: early. Three LLM runners (`claude`, `cursor-grok`, `cursor-composer`), three agent arms, four static-analyzer arms (a non-LLM baseline), stage-1 scoring. Design: [DESIGN.md](DESIGN.md). Target pool: [targets.yaml](targets.yaml).
 
 ## How it works
 
