@@ -257,7 +257,7 @@ def sarif(out_dir: Path, target_root: str) -> tuple[list[dict], list[dict], list
                 desc = (((rule or {}).get("fullDescription") or {}).get("text")
                         or ((rule or {}).get("shortDescription") or {}).get("text") or "").strip()
                 rid = re.sub(r"^work\.rules\.", "", str(rid or ""))  # semgrep prefixes rule ids with the config path
-                if (rule or {}).get("name") and rule["name"] != rid:  # psalm: numeric id, readable name
+                if rid.isdigit() and (rule or {}).get("name"):  # psalm: numeric id, readable name
                     rid = f"{rule['name']} ({rid})"
                 mech = f"[{rid}] {msg or desc}"
                 lines = [first["line"], first["end"]] if first.get("line") else None

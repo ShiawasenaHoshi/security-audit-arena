@@ -10,6 +10,6 @@ version_cmd: [gosec, -version]
 command:
   - sh
   - -c
-  - cd {target} && gosec -quiet -no-fail -exclude-generated -exclude-dir=vendor -concurrency={cpus} -fmt=sarif -out={out}/results.sarif ./...
+  - cd {target} && gosec -no-fail -exclude-generated -exclude-dir=vendor -concurrency={cpus} -fmt=sarif -out={out}/results.sarif -stdout -verbose=text ./...
 ok_exit_codes: [0]
 normalizer: sarif

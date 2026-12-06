@@ -1,10 +1,16 @@
-# Tool arm: Psalm (MIT) taint analysis for PHP. Last stable release on or before 2026-06-30.
+# Tool arm: Psalm (MIT) taint analysis for PHP, with the Symfony plugin (MIT) for framework taint sources
+# (Request::get, ParameterBag, …). Both are the last releases on or before 2026-06-30; installed with composer
+# into /opt/psalm (transitive dependencies are resolved at build time; they carry no analysis rules).
+# Laravel's plugin needs a bootable app with dependencies and is not used.
 FROM debian:bookworm-slim
 ARG PSALM_VERSION=6.16.1
-ARG PSALM_SHA256=7ace71e4f698466e7e16810679a1895ea623060579aff46fcf9fd0f1c09abe00
+ARG PSALM_SYMFONY_PLUGIN_VERSION=5.3.0
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      php-cli php-xml php-mbstring php-intl php-curl php-zip php-bcmath ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL -o /usr/local/bin/psalm "https://github.com/vimeo/psalm/releases/download/${PSALM_VERSION}/psalm.phar" \
-    && echo "${PSALM_SHA256}  /usr/local/bin/psalm" | sha256sum -c - \
-    && chmod 755 /usr/local/bin/psalm && psalm --version
+      php-cli php-xml php-mbstring php-intl php-curl php-zip php-bcmath composer ca-certificates unzip git \
+    && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /opt/psalm && cd /opt/psalm \
+    && COMPOSER_HOME=/tmp/composer composer require --no-interaction --no-progress --no-scripts --no-plugins \
+         "vimeo/psalm:${PSALM_VERSION}" "psalm/plugin-symfony:${PSALM_SYMFONY_PLUGIN_VERSION}" \
+    && rm -rf /tmp/composer && chmod -R a+rX /opt/psalm \
+    && ln -s /opt/psalm/vendor/bin/psalm /usr/local/bin/psalm && psalm --version \
+    && composer show -d /opt/psalm --no-interaction > /opt/psalm/installed.txt

@@ -129,7 +129,7 @@ def tool_version(arm: dict, img: str) -> str | None:
     if r.returncode != 0:
         return None
     out = (r.stdout.strip() or r.stderr.strip()).splitlines()
-    return out[0].strip() if out else None
+    return out[0].strip().removeprefix("Version: ") if out else None
 
 
 def _persist_login(arm: dict, paths: dict, home: Path):

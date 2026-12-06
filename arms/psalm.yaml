@@ -1,4 +1,7 @@
-# Psalm taint analysis for PHP (sources: request data; sinks: SQL, shell, file, HTML, include, …).
+# Psalm taint analysis for PHP (sources: request data; sinks: SQL, shell, file, HTML, include, LDAP, …).
+# Plain Psalm knows only superglobals as sources; frameworks read input through request objects, so the
+# Symfony plugin (psalm/plugin-symfony, framework source models for HttpFoundation) is enabled. There is no
+# offline source model for Laravel (its plugin boots the app), so Laravel-based targets get superglobals only.
 # The target has no psalm.xml (and is read-only), so a neutral config is written to /work/scratch:
 # all PHP files under the target except vendor/ and node_modules/, the target's own composer autoloader if present.
 name: psalm
@@ -6,8 +9,8 @@ kind: tool
 tool: psalm
 languages: [php]
 image: arena-tool-psalm:6.16.1
-pins: {psalm: 6.16.1}
-license: MIT
+pins: {psalm: 6.16.1, psalm_plugin_symfony: 5.3.0}
+license: "MIT (Psalm and psalm/plugin-symfony)"
 version_cmd: [psalm, --version]
 command:
   - sh
@@ -25,6 +28,9 @@ command:
           <directory name="{target}/node_modules"/>
         </ignoreFiles>
       </projectFiles>
+      <plugins>
+        <pluginClass class="Psalm\SymfonyPsalmPlugin\Plugin"/>
+      </plugins>
     </psalm>
     XML
     # Psalm refuses to run without a composer autoloader. Targets with deps: false have none, so the

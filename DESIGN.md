@@ -95,6 +95,7 @@ Classic static analyzers answer a second baseline question: does an LLM arm find
 - The `sarif` normalizer maps each SARIF result to one finding: primary location → `file`/`lines`/`function`; further primary locations → `locations[]`; taint-path steps and related locations (e.g. CodeQL's taint source) → `flow_locations[]`, kept for reference but not matched by stage 1. A source or an intermediate step is not where the tool claims the bug is: in the first run, a CodeQL allocation-size finding "matched" an info-disclosure advisory only because its taint source (request decoding) lay next to that advisory's fix; CWE from rule tags, CodeQL `external/cwe/...` tags or gosec's CWE taxonomy; severity from `security-severity` or the SARIF level; confidence from the rule's `precision`/`confidence` (default medium); `mechanism` = rule id + rule description + message. Suppressed results go to `dropped[]`. Nothing is filtered by severity.
 - `manifest.json` → `tool`: tool name and version (from the image), image id, platform, exact command, rule-pack source/commit/paths, pins, license. `usage.json`: 0 tokens, $0, wall time.
 - Tools are deterministic: one repeat per cell is enough.
+- Validation of a tool arm: rules must be present offline (a small deliberately vulnerable canary must trigger them under `--network none`), every file touched by the known fixes must be in the tool's scan scope, and extraction or type-loading errors must be absent or recorded. The tool log keeps the tool's own coverage statistics (gosec runs without `-quiet`).
 
 **Freeze date.** A rule written for a specific CVE would leak the answer just as model training does. So every tool release, rule-pack commit and query bundle is the last one published on or before the runner cutoff (`runners/tool.yaml`: `cutoff: 2026-06-30`); all current targets were fixed later.
 
@@ -103,9 +104,9 @@ Classic static analyzers answer a second baseline question: does an LLM arm find
 | Arm | Languages | Version (≤ 2026-06-30) | Why | License |
 |---|---|---|---|---|
 | `semgrep` | php, go | Semgrep CE 1.168.0; rules `semgrep/semgrep-rules` @ `d41fb34c` (2026-06-17), the target language's whole folder | the most common free multi-language SAST; CE runs fully offline | engine LGPL-2.1; rules under the Semgrep Rules License v1.0: use is allowed, distribution and offering them as a service are not. The rules are fetched at run time into `vendor/` (git-ignored) and never committed or published; results show only counts |
-| `psalm` | php | Psalm 6.16.1, `--taint-analysis` | the only maintained free PHP analyzer with real inter-procedural taint tracking (sources → SQL/shell/file/HTML/include sinks). PHPStan was considered and left out: it is a type checker with no security rules or taint analysis | MIT |
+| `psalm` | php | Psalm 6.16.1, `--taint-analysis`, with `psalm/plugin-symfony` 5.3.0 | the only maintained free PHP analyzer with real inter-procedural taint tracking (sources → SQL/shell/file/HTML/include/LDAP sinks). Plain Psalm knows only superglobals as sources; frameworks read input through request objects, so the Symfony plugin supplies HttpFoundation source models. Laravel's plugin boots the application and cannot run offline without dependencies, so Laravel targets get superglobals only. PHPStan was considered and left out: it is a type checker with no security rules or taint analysis | MIT |
 | `gosec` | go | gosec v2.27.1, all rules | the standard free Go security linter (golangci-lint ships it) | Apache-2.0 |
-| `codeql` | go | CodeQL bundle v2.25.6, `go-security-extended` suite | the strongest free dataflow engine; no PHP support | GitHub CodeQL Terms and Conditions, see below |
+| `codeql` | go | CodeQL bundle v2.25.6, `go-security-extended` suite | the strongest free dataflow engine; no PHP support. The database is built by tracing `go build ./...`, not the autobuilder, which would run the project's Makefile (writes into the read-only target, runs project scripts) | GitHub CodeQL Terms and Conditions, see below |
 | `snyk` (optional) | php, go | Snyk CLI 1.1305.2, `snyk code test` | a commercial SAST with a free tier | proprietary SaaS, see below |
 
 Not included: Progpilot (PHP taint, little maintenance), govulncheck (dependency CVEs, not code bugs; needs the vuln DB), SonarQube Community (needs a server; its PHP/Go security rules are mostly in paid editions).
@@ -206,7 +207,7 @@ arena summary --runs <run-id> --out results/<run-id>.md
 
 1. **Smoke:** target `filegator`, runner `claude`, arms `control`, `cloudflare-quick`, `mantis-lite`, N=1. Checks the harness, skill loading, token accounting and the findings format. Done: [results/smoke-docker-20261204.md](results/smoke-docker-20261204.md).
 2. **Small:** targets `tastyigniter-payregister`, `filegator`, `pgedge-rag`; same arms; N=3. Round 1 done: [results/small-20261204.md](results/small-20261204.md).
-3. **Static analyzers** (tool arms, §2a): `semgrep`, `psalm`, `gosec`, `codeql` on the same targets, N=1: recall 0 on all three targets. Done: [results/sast-20261206.md](results/sast-20261206.md).
+3. **Static analyzers** (tool arms, §2a): `semgrep`, `psalm`, `gosec`, `codeql` on the same targets, N=1: 1 of 13 known issues (Psalm + Symfony plugin: GHSA-h3qf). An independent review checked coverage, offline rules (canaries), normalization and scoring. Done: [results/sast-20261206.md](results/sast-20261206.md).
 4. Stages 2–3 of scoring.
 5. Other runners on the same targets.
 

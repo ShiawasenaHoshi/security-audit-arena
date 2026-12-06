@@ -15,7 +15,10 @@ command:
   - -c
   - |
     set -e
-    codeql database create {scratch}/db --language=go --source-root={target} --threads={cpus} --ram=4096 --overwrite
+    # explicit build command: the autobuilder would run the project's Makefile, which may write into the
+    # read-only target or run project scripts; `go build ./...` (vendored deps, offline) writes nothing there
+    codeql database create {scratch}/db --language=go --source-root={target} --threads={cpus} --ram=4096 --overwrite \
+      --command='go build ./...' 
     codeql database analyze {scratch}/db codeql/go-queries:codeql-suites/go-security-extended.qls --no-download \
       --format=sarif-latest --output={out}/results.sarif --threads={cpus} --ram=4096
 ok_exit_codes: [0]
