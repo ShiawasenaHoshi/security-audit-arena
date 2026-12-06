@@ -45,6 +45,7 @@ uv run arena summary --runs <run-id> --out results/<run-id>.md
 - `--targets`: an id, a comma-separated list, or a preset from `targets.yaml` (`smoke`, `small`, `all`).
 - `--fresh-after YYYY-MM-DD`: freshness threshold; defaults to the runner's cutoff (`runners/<name>.yaml`).
 - `--parallel N`, `--model`, `--max-budget-usd`, `--timeout-s`: overrides for debugging.
+- Rerunning with the same `--run-id` skips cells that already finished `ok` (`--redo` to rerun them). If a runner reports a subscription/usage limit, the cell gets status `quota` and that runner's remaining cells are skipped.
 - `--isolation docker|host`: `docker` by default; `host` means no shell, read-only.
 - Dry run of the harness: `--arms probe-docker --model claude-haiku-5-5 --max-budget-usd 0.5` (or `--arms probe --isolation host`).
 

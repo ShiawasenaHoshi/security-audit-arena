@@ -11,6 +11,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -130,6 +131,20 @@ def _cfg_hashes(cfg: Path) -> dict:
 
 
 ACTIVE_CONTAINERS: set[str] = set()
+QUOTA_HIT: set[str] = set()  # runners whose subscription limit was hit in this invocation
+
+# Subscription/usage limit messages (cursor-agent: "Weekly usage limit reached"; Claude Code: "usage limit reached")
+QUOTA_RE = re.compile(r"usage limit|limit reached|rate[ _-]?limit|quota", re.I)
+
+
+def _quota_hit(run_dir: Path, info: dict) -> bool:
+    texts = []
+    err = run_dir / "stderr.log"
+    if err.exists():
+        texts.append(err.read_text(errors="replace")[-4000:])
+    r = info.get("result") or {}
+    texts.append(str(r.get("result") or "")[-2000:])
+    return any(QUOTA_RE.search(t) for t in texts)
 
 
 def _kill_active(*_):
@@ -140,6 +155,15 @@ def _kill_active(*_):
 def run_one(job: dict) -> dict:
     target, arm, runner, rep, run_root, args = (job[k] for k in ("target", "arm", "runner", "rep", "run_root", "args"))
     adapter = _adapter(runner)
+    run_dir = run_root / target["id"] / runner["name"] / arm["name"] / f"r{rep}"
+    label = f"{target['id']} / {runner['name']} / {arm['name']} / r{rep}"
+    old = run_dir / "manifest.json"
+    if not args.redo and old.exists() and json.loads(old.read_text()).get("status") == "ok":
+        print(f"[skip]  {label}: already ok", flush=True)
+        return json.loads(old.read_text())
+    if runner["name"] in QUOTA_HIT:
+        print(f"[skip]  {label}: {runner['name']} subscription limit hit earlier in this run", flush=True)
+        return {}
     snap, sha = fetch.snapshot(target)
     mode = args.isolation or runner.get("isolation", "host")
     image, deps, net = None, {"deps": "none"}, None
@@ -149,7 +173,6 @@ def run_one(job: dict) -> dict:
     skills, skill_meta, extra = _skills_for(arm)
     # neutral id: the path and the container name do not reveal the target or the arm
     cell = secrets.token_hex(6)
-    run_dir = run_root / target["id"] / runner["name"] / arm["name"] / f"r{rep}"
     run_dir.mkdir(parents=True, exist_ok=True)
     model = args.model or runner["model"]
     budget = args.max_budget_usd if args.max_budget_usd is not None else runner.get("max_budget_usd")
@@ -196,6 +219,10 @@ def run_one(job: dict) -> dict:
         _dump(run_dir / "findings.json", norm["findings"])
         _dump(run_dir / "normalize.json", {k: v for k, v in norm.items() if k != "findings"})
         init = info.get("init") or {}
+        if info["status"] != "ok" and _quota_hit(run_dir, info):
+            info["status"] = "quota"
+            QUOTA_HIT.add(runner["name"])
+            print(f"[quota] {runner['name']}: subscription limit reached; its remaining cells are skipped", flush=True)
         manifest.update({
             "status": info["status"],
             "accepted": info["status"] == "ok" and not (info.get("skill_check") or {}).get("missing")
@@ -425,6 +452,8 @@ def main(argv=None):
     r.add_argument("--max-budget-usd", type=float)
     r.add_argument("--timeout-s", type=int)
     r.add_argument("--isolation", choices=["docker", "host"], help="override the runner's isolation")
+    r.add_argument("--redo", action="store_true",
+                   help="rerun cells that already have status ok in this run id (by default they are skipped)")
     r.add_argument("--keep-workdir", action="store_true", help="do not delete /tmp/arena/<cell>")
     r.set_defaults(func=cmd_run)
     s = sub.add_parser("score")
