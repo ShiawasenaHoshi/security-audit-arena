@@ -188,6 +188,7 @@ The policy is recorded in `manifest.json` (`execution_policy`, `isolation`). `--
 
 ```
 arena run     --targets small --runners claude --arms control,cloudflare-quick,mantis-lite --repeats 3
+arena run     --targets small --runners tool --arms semgrep,psalm,gosec,codeql --repeats 1   # static analyzers, §2a
 arena score   --run <run-id>
 arena summary --runs <run-id> --out results/<run-id>.md
 ```
@@ -196,10 +197,10 @@ arena summary --runs <run-id> --out results/<run-id>.md
 
 **In git:**
 - the bench code, `targets.yaml`, arm and runner definitions, prompts;
-- run results (summaries, later judge verdicts) only after a check for secrets and local paths, and subject to the disclosure rule.
+- run results (summaries, later judge verdicts) only after a check for secrets and local paths, and subject to the disclosure rule; arms marked `publish: false` (snyk, whose terms forbid benchmarking) are left out of summaries.
 
 **Not in git:**
-- target snapshots and copies of skills: downloaded at a pinned commit;
+- target snapshots, copies of skills and analyzer rule packs: downloaded at a pinned commit (the Semgrep rules' license forbids redistribution); analyzer binaries and query bundles live only in locally built images;
 - raw runs and transcripts;
 - any data from private projects.
 
