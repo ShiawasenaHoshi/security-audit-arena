@@ -1,0 +1,28 @@
+# Cursor CLI runner (headless), model Composer 2.5 (Cursor; post-trained on Kimi K2.5).
+name: cursor-composer
+adapter: cursor
+binary: cursor-agent
+model: composer-2.5
+cutoff: 2026-05-18          # Composer 2.5 release date (Cursor publishes no cutoff); the cutoff cannot be later
+isolation: docker           # docker only: cursor-agent is run with --force inside the container
+docker:
+  proxy: http://arena-egress:3128
+  egress_allow: []
+  # cursor-agent speaks its own protocol to Cursor's backend; the proxy cannot swap its login,
+  # so these hosts are tunnelled (TLS not inspected) and every other host is denied.
+  egress_passthru: [.cursor.sh, .cursor.com]
+  cpus: 4
+  memory: 8g
+  pids: 2048
+  images:
+    php: arena-php:latest
+    go: arena-go:latest
+    default: arena-base:latest
+proxy_swaps_token: false
+max_budget_usd: null        # cursor-agent has no budget flag; the timeout is the ceiling
+timeout_s: 5400
+# Auth: a Cursor subscription login, done once with scripts/cursor_login.sh. The login lives in
+# login_home (outside the repo); each run gets its own copy of it, so a run cannot change the original.
+login_home: ~/.config/security-audit-arena/cursor-home
+# Known limitation: account-level Cursor rules (user rules synced to the account) still apply inside the
+# container; cursor-agent has no flag to disable them. They can change the reply language or style.

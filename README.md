@@ -28,6 +28,7 @@ Share of known vulnerabilities found:
 | filegator (6) | 0.67 | 0.50 | 0.83 |
 | pgedge-rag (3) | 1.00 | 0.67 | 1.00 |
 | *Grok 4.7 High via Cursor:* tastyigniter / filegator / pgedge | 1.00 / 0.67 / 1.00 | 1.00 / blocked¹ / 0.67 | 1.00 / 0.67 / 1.00 |
+| *Composer 2.5 via Cursor:* tastyigniter / filegator / pgedge | 0.75 / 0.33 / 1.00 | 0.75 / 0.33 / 1.00 | 0.75 / 0.33 / 0.33 |
 | **Claude cost per run** (API list price) | ~$1 | ~$3.3 | ~$18.6 |
 | **Claude time per run** | 1–4 min | 5–10 min | 18–27 min |
 
