@@ -1,0 +1,22 @@
+# Pseudo-runner for tool arms (classic static analyzers, arms/<name>.yaml with kind: tool). No LLM, no tokens.
+# Usage: arena run --runners tool --arms semgrep,psalm,gosec,codeql ...
+name: tool
+adapter: tool
+model: null
+# Not a model cutoff: the freeze date for tool versions and rule packs. Every pinned tool release, rule-pack
+# commit and query bundle is the last one published on or before this date, so no rule can be written
+# for a vulnerability that was fixed after it (the same freshness rule as for models).
+cutoff: 2026-06-30
+isolation: docker
+docker:
+  cpus: 4
+  memory: 6g
+  pids: 2048
+  # only used to install target dependencies before the run (composer / go mod vendor, scripts disabled);
+  # each tool runs in its own image (arms/<name>.yaml: image)
+  images:
+    php: arena-php:latest
+    go: arena-go:latest
+    default: arena-base:latest
+max_budget_usd: null
+timeout_s: 3600

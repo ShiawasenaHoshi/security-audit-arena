@@ -1,0 +1,4 @@
+# Tool arm: Semgrep CE (LGPL-2.1 engine). Last release on or before the rule-pack freeze (2026-06-30).
+# The image contains no rules: the rule pack is fetched at a pinned commit into vendor/ and mounted read-only.
+FROM semgrep/semgrep:1.168.0
+ENV SEMGREP_ENABLE_VERSION_CHECK=0 SEMGREP_SEND_METRICS=off

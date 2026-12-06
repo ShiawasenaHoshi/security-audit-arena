@@ -23,12 +23,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import fetch, normalize, score
-from . import docker_env, runner_claude, runner_cursor
+from . import docker_env, runner_claude, runner_cursor, runner_tool
 from .config import ROOT, load_arm, load_runner, runner_cutoff, select_targets
 
 RUNS = ROOT / "runs"
 CONTRACT = (ROOT / "prompts" / "output_contract.md").read_text()
-ADAPTERS = {"claude": runner_claude, "cursor": runner_cursor}
+ADAPTERS = {"claude": runner_claude, "cursor": runner_cursor, "tool": runner_tool}
 
 
 def _adapter(runner: dict):
@@ -155,14 +155,16 @@ def _kill_active(*_):
 def run_one(job: dict) -> dict:
     target, arm, runner, rep, run_root, args = (job[k] for k in ("target", "arm", "runner", "rep", "run_root", "args"))
     adapter = _adapter(runner)
+    tool = runner_tool.is_tool(arm)
+    quota_key = f"tool:{arm['name']}" if tool else runner["name"]
     run_dir = run_root / target["id"] / runner["name"] / arm["name"] / f"r{rep}"
     label = f"{target['id']} / {runner['name']} / {arm['name']} / r{rep}"
     old = run_dir / "manifest.json"
     if not args.redo and old.exists() and json.loads(old.read_text()).get("status") == "ok":
         print(f"[skip]  {label}: already ok", flush=True)
         return json.loads(old.read_text())
-    if runner["name"] in QUOTA_HIT:
-        print(f"[skip]  {label}: {runner['name']} subscription limit hit earlier in this run", flush=True)
+    if quota_key in QUOTA_HIT:
+        print(f"[skip]  {label}: {quota_key} subscription limit hit earlier in this run", flush=True)
         return {}
     snap, sha = fetch.snapshot(target)
     mode = args.isolation or runner.get("isolation", "host")
@@ -170,6 +172,8 @@ def run_one(job: dict) -> dict:
     if mode == "docker":
         image = docker_env.image_for(runner, target)
         snap, deps = docker_env.prepare_deps(target, snap, image)
+        if tool:  # deps are installed with the runner's language image; the tool runs in its own image
+            image = runner_tool.image(arm)
     skills, skill_meta, extra = _skills_for(arm)
     # neutral id: the path and the container name do not reveal the target or the arm
     cell = secrets.token_hex(6)
@@ -184,8 +188,9 @@ def run_one(job: dict) -> dict:
         "runner": {"name": runner["name"], "model_requested": model, "effort": runner.get("effort"),
                    "cutoff": str(runner.get("cutoff")), "max_budget_usd": budget, "timeout_s": timeout},
         "target": {"id": target["id"], "repo": target["repo"], "vuln_commit": sha, "subdir": target.get("subdir")},
-        "arm": {"name": arm["name"], "skills": skill_meta, "normalizer": arm["normalizer"]},
-        "execution_policy": EXEC_POLICY[mode],
+        "arm": {"name": arm["name"], "kind": arm.get("kind", "agent"), "skills": skill_meta,
+                "normalizer": arm["normalizer"], "publish": arm.get("publish", True)},
+        "execution_policy": EXEC_POLICY["tool" if tool else mode],
     }
     paths, info, norm = None, {}, {"findings": []}
     try:
@@ -196,17 +201,26 @@ def run_one(job: dict) -> dict:
         for name, src in extra:
             shutil.copy(src, paths["out"] / (state_dir or "") / name)
         hashes_before = _cfg_hashes(paths["cfg"])
-        prompt = _render_prompt(arm, target, paths, mode, deps)
-        (run_dir / "prompt.txt").write_text(prompt + "\n")
-        docker_ctx = None
-        if mode == "docker":
+        prompt = None if tool else _render_prompt(arm, target, paths, mode, deps)
+        if prompt:
+            (run_dir / "prompt.txt").write_text(prompt + "\n")
+        docker_ctx, extra_kw = None, {}
+        if tool:
+            # no network unless the arm needs a vendor cloud (snyk): then a per-cell internal network
+            # with the arm's own egress proxy (the agent runners' proxy is not touched)
+            if arm.get("egress_passthru"):
+                net = docker_env.create_cell_network(cell, proxy=runner_tool.proxy_name(arm))
+            docker_ctx = {"network": net}
+            extra_kw = {"arm": arm, "target": target}
+            ACTIVE_CONTAINERS.add(f"arena-{cell}")
+        elif mode == "docker":
             net = docker_env.create_cell_network(cell)
             docker_ctx = {"network": net, "ca_cert": docker_env.ca_cert(), "dummy_token": docker_env.dummy_token()}
             ACTIVE_CONTAINERS.add(f"arena-{cell}")
         print(f"[start] {target['id']} / {runner['name']} / {arm['name']} / r{rep} (cell {cell})", flush=True)
         info = adapter.run_cell(runner, prompt, paths, run_dir, model=model, expect_skills=arm["expect_skills"],
                                 max_budget=budget, timeout_s=timeout, mode=mode, cell_id=cell, image=image,
-                                docker_ctx=docker_ctx)
+                                docker_ctx=docker_ctx, **extra_kw)
         ACTIVE_CONTAINERS.discard(f"arena-{cell}")
         raw = run_dir / "raw"
         manifest["raw_collect"] = collect_out(paths["out"], raw)
@@ -219,10 +233,10 @@ def run_one(job: dict) -> dict:
         _dump(run_dir / "findings.json", norm["findings"])
         _dump(run_dir / "normalize.json", {k: v for k, v in norm.items() if k != "findings"})
         init = info.get("init") or {}
-        if info["status"] != "ok" and _quota_hit(run_dir, info):
+        if info["status"] != "ok" and (not tool or arm.get("login_home")) and _quota_hit(run_dir, info):
             info["status"] = "quota"
-            QUOTA_HIT.add(runner["name"])
-            print(f"[quota] {runner['name']}: subscription limit reached; its remaining cells are skipped", flush=True)
+            QUOTA_HIT.add(quota_key)
+            print(f"[quota] {quota_key}: subscription limit reached; its remaining cells are skipped", flush=True)
         manifest.update({
             "status": info["status"],
             "accepted": info["status"] == "ok" and not (info.get("skill_check") or {}).get("missing")
@@ -231,9 +245,14 @@ def run_one(job: dict) -> dict:
             "flags": info["flags"], "permissions": info.get("permissions"),
             "started": info.get("started"), "wall_s": info.get("wall_s"), "exit_code": info.get("exit_code"),
         })
-        manifest["runner"].update({"adapter": runner.get("adapter", runner["name"]),
-                                   "version": init.get("claude_code_version") or _cli_version(runner, image),
-                                   "model_init": init.get("model")})
+        if tool:
+            manifest["tool"] = info.get("tool")
+            manifest["runner"].update({"adapter": "tool", "version": (info.get("tool") or {}).get("version"),
+                                       "model_requested": None})
+        else:
+            manifest["runner"].update({"adapter": runner.get("adapter", runner["name"]),
+                                       "version": init.get("claude_code_version") or _cli_version(runner, image),
+                                       "model_init": init.get("model")})
     except Exception as e:  # a run must never silently disappear from the results
         manifest["error"] = f"{type(e).__name__}: {e}"
         manifest["traceback"] = traceback.format_exc()[-4000:]
@@ -244,15 +263,16 @@ def run_one(job: dict) -> dict:
             subprocess.run(["docker", "rm", "-f", f"arena-{cell}"], capture_output=True)
             ACTIVE_CONTAINERS.discard(f"arena-{cell}")
             if net:
-                docker_env.remove_cell_network(net)
-        manifest["isolation"] = _isolation(mode, runner, image, deps)
+                docker_env.remove_cell_network(net, **({"proxy": runner_tool.proxy_name(arm)} if tool else {}))
+        manifest["isolation"] = _isolation_tool(arm, image, deps) if tool else _isolation(mode, runner, image, deps)
         usage = adapter.usage_from(info) if info else {"tokens_all": 0, "total_cost_usd": None, "wall_s": None,
                                                          "num_turns": None, "status": "harness_error"}
         if info.get("transcript_usage"):
             usage["transcript_usage"] = info["transcript_usage"]
         _dump(run_dir / "usage.json", usage)
         # in docker mode the real token was never in the container; check anyway
-        manifest["secrets_redacted_files"] = adapter.redact_run(runner, run_dir)
+        manifest["secrets_redacted_files"] = (adapter.redact_run(runner, run_dir, arm) if tool
+                                              else adapter.redact_run(runner, run_dir))
         _dump(run_dir / "manifest.json", manifest)
         if paths and not args.keep_workdir:
             adapter.cleanup_cell(paths)
@@ -266,7 +286,29 @@ EXEC_POLICY = {
     "docker": "execution_allowed_in_container: the agent and target code run only inside an isolated "
               "container; network only to the provider API via the egress proxy (DESIGN.md §7)",
     "host": "read_only_no_execution: no shell and no code execution, source reading only",
+    "tool": "static_analysis_in_container: the analyzer runs in an isolated container, target read-only; "
+            "target code is not executed by the bench (a build-tracing tool such as CodeQL compiles it); "
+            "no network unless the arm needs its vendor's cloud (DESIGN.md §2a)",
 }
+
+
+def _isolation_tool(arm: dict, image: str | None, deps: dict) -> dict:
+    cloud = bool(arm.get("egress_passthru"))
+    return {
+        "mode": "docker", "container": True, "network_filter": cloud, "kind": "tool",
+        "image": image, "image_id": docker_env.image_id(image) if image else None,
+        "network": ("arena-net-<cell> (--internal, one per run) + egress proxy " + runner_tool.proxy_name(arm)
+                    + " tunnelling only " + ", ".join(arm["egress_passthru"])) if cloud else "none (--network none)",
+        "target_deps": {k: v for k, v in deps.items() if k != "log_tail"},
+        "notes": [
+            "tool arm: no LLM; one container per run: --read-only rootfs, tmpfs /tmp, --cap-drop ALL, "
+            "no-new-privileges, default Docker seccomp, host uid (not root)",
+            "target mounted read-only at /work/target; rule pack read-only at /work/rules; writable: /work/out, /work/scratch",
+            ("the tool uploads the target's code to the vendor's cloud; a per-run copy of the tool login is inside "
+             "the container" if cloud else "no network at all: the tool runs offline, no registry, no metrics"),
+            "artifacts collected without symlinks and special files, with a size cap",
+        ],
+    }
 
 
 def _isolation(mode: str, runner: dict, image: str | None, deps: dict) -> dict:
@@ -323,6 +365,16 @@ def cmd_run(args):
     for r in runners:
         if r.get("adapter", r["name"]) not in ADAPTERS:
             sys.exit(f"no adapter for runner {r['name']}")
+    # tool arms pair only with the `tool` runner, agent arms only with agent runners;
+    # a tool arm runs only on targets of its languages
+    pairs = [(r, a) for r in runners for a in arms
+             if runner_tool.is_tool(a) == (r.get("adapter", r["name"]) == "tool")]
+    skipped_pairs = [f"{r['name']}×{a['name']}" for r in runners for a in arms
+                     if not any(r is x and a is y for x, y in pairs)]
+    if skipped_pairs:
+        print("skipped runner×arm pairs (tool arms need --runners tool):", ", ".join(skipped_pairs))
+    if not pairs:
+        sys.exit("no valid runner×arm pairs")
     run_root = RUNS / (args.run_id or _now_id())
     run_root.mkdir(parents=True, exist_ok=True)
     _dump(run_root / f"run-{_now_id()}.json", {"targets": [t["id"] for t in targets], "runners": [r["name"] for r in runners],
@@ -335,9 +387,15 @@ def cmd_run(args):
         fetch.fix_hunks(t)
     for a in arms:
         _skills_for(a)
+        if runner_tool.is_tool(a):
+            runner_tool.rules_dir(a)
+            docker_env.ensure_image(runner_tool.image(a), a.get("platform"))
+            if a.get("egress_passthru"):
+                docker_env.ensure_proxy(runner_tool.proxy_runner(a), name=runner_tool.proxy_name(a))
     for r in runners:
         if (args.isolation or r.get("isolation", "host")) == "docker":
-            docker_env.ensure_proxy(r)
+            if r.get("adapter", r["name"]) != "tool":
+                docker_env.ensure_proxy(r)
             for t in targets:
                 img = docker_env.image_for(r, t)
                 docker_env.ensure_image(img)
@@ -345,7 +403,8 @@ def cmd_run(args):
     signal.signal(signal.SIGINT, lambda *a: (_kill_active(), sys.exit(130)))
     signal.signal(signal.SIGTERM, lambda *a: (_kill_active(), sys.exit(143)))
     jobs = [dict(target=t, arm=a, runner=r, rep=k, run_root=run_root, args=args)
-            for k in range(args.rep_from, args.rep_from + args.repeats) for t in targets for r in runners for a in arms]
+            for k in range(args.rep_from, args.rep_from + args.repeats) for t in targets for r, a in pairs
+            if not runner_tool.is_tool(a) or runner_tool.applies(a, t)]
     with ThreadPoolExecutor(max_workers=args.parallel) as ex:
         list(ex.map(run_one, jobs))
     print(f"run: {run_root.relative_to(ROOT)}")

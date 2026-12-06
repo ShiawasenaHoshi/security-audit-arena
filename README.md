@@ -4,7 +4,7 @@ A reproducible test bench for comparing AI security-audit methodologies (skills,
 
 The question it answers: does a methodology such as Google's Mantis skills or Cloudflare's security-audit-skill find more real vulnerabilities than the bare model, and at what cost?
 
-Status: early. Two runners (`claude`, `cursor-grok`), three arms, stage-1 scoring. Design: [DESIGN.md](DESIGN.md). Target pool: [targets.yaml](targets.yaml).
+Status: early. Two LLM runners (`claude`, `cursor-grok`), three agent arms, four static-analyzer arms (a non-LLM baseline), stage-1 scoring. Design: [DESIGN.md](DESIGN.md). Target pool: [targets.yaml](targets.yaml).
 
 ## How it works
 
@@ -12,6 +12,7 @@ Status: early. Two runners (`claude`, `cursor-grok`), three arms, stage-1 scorin
 - **Arms** are the compared variants. All arms in a cell use the same model, the same effort, the same inputs (no repo name, no commit) and the same budget. The only difference is the methodology.
 - **Isolation**: every run gets its own Docker container. The target is mounted read-only, the agent has Bash and may execute target code inside the container, and the only way out is an egress proxy that allows the model API only. The real token never enters the container: the agent holds a dummy token and the proxy swaps it.
 - **Runners**: `claude` (Claude Code) and `cursor-grok` (Cursor CLI with Grok 4.7). Both use a subscription login, no API keys. For `cursor-grok` the proxy cannot swap credentials, so a per-run copy of the Cursor login is inside the container and the proxy tunnels only Cursor's hosts.
+- **Tool arms** are classic static analyzers run through the same harness as a non-LLM baseline: `semgrep` (Semgrep CE + community rules, PHP and Go), `psalm` (taint analysis, PHP), `gosec` and `codeql` (Go). They run in the same per-run container with `--network none`, emit SARIF, and a normalizer converts it to the common findings schema, so `arena score` and `arena summary` treat them like any arm. Tool versions, rule packs and query bundles are frozen at the last release on or before the model cutoff, so no rule can target a vulnerability fixed later. `snyk` (Snyk Code) is prepared but optional and unpublished: it needs your own login, uploads code to Snyk, and Snyk's terms prohibit benchmarking. Choice of tools and licenses: [DESIGN.md §2a](DESIGN.md).
 - **Accounting** uses `modelUsage` and `total_cost_usd` from Claude Code's result event, which include subagents. (The `usage` field does not.)
 - **Scoring, stage 1**: a finding matches a known vulnerability if it hits the same file and overlaps the fix's lines ±15, or names the same function.
 
@@ -31,6 +32,8 @@ Share of known vulnerabilities found:
 
 So far the control is close to the best arm at about 1/18 of the cost. A first Cursor run with Grok 4.7 High (tastyigniter only so far) found all 4 known issues in every arm, including the Square 100x overcharge that no Claude arm reported. Details: [results/](results/).
 
+Static analyzers on the same three targets found none of the 13 known vulnerabilities: Semgrep CE (PHP and Go rules), Psalm taint analysis (PHP), gosec and CodeQL `go-security-extended` (Go) reported 12 findings in total, none of them a known issue, in 2–70 seconds each. The known issues here are business logic, authorization and race conditions, which rule-based tools do not model. [results/sast-20261206.md](results/sast-20261206.md).
+
 ## Running
 
 ```bash
@@ -49,6 +52,16 @@ uv run arena summary --runs <run-id> --out results/<run-id>.md
 - `--isolation docker|host`: `docker` by default; `host` means no shell, read-only.
 - Dry run of the harness: `--arms probe-docker --model claude-haiku-5-5 --max-budget-usd 0.5` (or `--arms probe --isolation host`).
 
+Static analyzers (no LLM, no login, no network; one repeat is enough, they are deterministic):
+
+```bash
+uv run arena run --targets small --runners tool --arms semgrep,psalm,gosec,codeql --repeats 1
+```
+
+Images `arena-tool-<name>` are built from `docker/Dockerfile.tool-*` on first use; the Semgrep rules are fetched at a pinned commit into `vendor/` (not committed: their license forbids redistribution). CodeQL's pre-cutoff bundle is x86_64-only and runs under emulation on arm64 hosts (slow).
+
+Optional Snyk Code (not part of the published baseline, see DESIGN.md §2a): `scripts/snyk_login.sh` once (your own Snyk account; stored in `~/.config/security-audit-arena/snyk-home`), then `--arms snyk`. `arena summary` leaves its runs out.
+
 Cursor login (once): `scripts/cursor_login.sh`, then open the printed URL. The login is stored in `~/.config/security-audit-arena/cursor-home`, outside the repo.
 
 Requires Docker. Images `arena-base`, `arena-php`, `arena-go` are built from `docker/` on first use; the egress proxy is `mitmproxy/mitmproxy:12.3.1`.
@@ -60,6 +73,7 @@ Requires Docker. Images `arena-base`, `arena-php`, `arena-go` are built from `do
 - `arena/docker_env.py`: per-run container (read-only rootfs, `--cap-drop ALL`, default seccomp, non-root), a per-run `--internal` network, and the egress proxy (`docker/inject_auth.py`). Target dependencies are installed ahead of time with scripts disabled.
 - Host mode: no Bash/WebFetch/WebSearch/MCP; reads limited to the snapshot, the output folder and the skills; writes only to the output folder.
 - `arms/*.yaml`: prompt, skills, normalizer. `arena/normalize.py` converts Cloudflare (`report-schema.json`) and Mantis (`workspace/findings/*.json`) reports to the common schema deterministically.
+- `arena/runner_tool.py`: tool arms (`kind: tool`, runner `tool`): the arm's command in its own image, `--network none` (or, for snyk, an own egress proxy tunnelling only the vendor's hosts); tool version, rule-pack commit and flags go to `manifest.json`. `arena/normalize.py` (`sarif`) converts SARIF to the common schema.
 - `arena/score.py`: stage 1. `arena/summary.py`: results tables. `arena/silent.py`: candidate silent fixes via the GitHub API.
 
 Run output: `runs/<run-id>/<target>/<runner>/<arm>/r<k>/` with `transcript.jsonl`, `findings.json`, `usage.json`, `manifest.json`, `score_stage1.json`, `raw/`. `runs/` is not committed.
@@ -71,6 +85,7 @@ If an arm reports something that matches no advisory and no silent fix, it may b
 ## Limitations
 
 - `cursor-grok`: the Cursor login is inside the container (egress limited to Cursor's hosts); cursor-agent reports tokens but no cost; skill loading is checked by use in the transcript, not by an init event; account-level Cursor user rules still apply.
+- Tool arms report raw rule hits without triage, so their "beyond ground truth" counts are not comparable with the agent arms. Psalm on a target without installed dependencies (`deps: false`) sees no framework types, which limits taint tracking.
 - Tooling images exist only for PHP and Go; Rust and Python targets need their own images.
 - Code running in the container can spend subscription quota through the proxy (the dummy token works for the API), but cannot exfiltrate the token or send data with a foreign key.
 - No disk quota on `/work/out` and `/work/scratch`.

@@ -1,0 +1,15 @@
+# gosec for Go: all rules, test files excluded (gosec default), vendored dependencies excluded.
+name: gosec
+kind: tool
+tool: gosec
+languages: [go]
+image: arena-tool-gosec:2.27.1
+pins: {gosec: v2.27.1, go: 1.26.5}
+license: Apache-2.0
+version_cmd: [gosec, -version]
+command:
+  - sh
+  - -c
+  - cd {target} && gosec -quiet -no-fail -exclude-generated -exclude-dir=vendor -concurrency={cpus} -fmt=sarif -out={out}/results.sarif ./...
+ok_exit_codes: [0]
+normalizer: sarif

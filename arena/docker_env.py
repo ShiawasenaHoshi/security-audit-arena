@@ -25,17 +25,18 @@ def _image_exists(tag: str) -> bool:
     return _run(["docker", "image", "inspect", tag]).returncode == 0
 
 
-def ensure_image(tag: str):
+def ensure_image(tag: str, platform: str | None = None):
     name = tag.split(":")[0]
     if _image_exists(tag):
         return
-    if name != "arena-base":
-        ensure_image("arena-base:latest")
     dockerfile = DOCKER_DIR / f"Dockerfile.{name.removeprefix('arena-')}"
     if not dockerfile.exists():
         raise SystemExit(f"no {dockerfile} for image {tag}")
+    if name != "arena-base" and "arena-base" in dockerfile.read_text():
+        ensure_image("arena-base:latest")
     print(f"[docker] build {tag}", flush=True)
-    r = _run(["docker", "build", "-q", "-t", tag, "-f", str(dockerfile), str(DOCKER_DIR)])
+    plat = ["--platform", platform] if platform else []
+    r = _run(["docker", "build", "-q", *plat, "-t", tag, "-f", str(dockerfile), str(DOCKER_DIR)])
     if r.returncode:
         raise SystemExit(f"building {tag} failed:\n{r.stderr[-2000:]}")
 
@@ -91,7 +92,7 @@ def proxy_info(runner: dict) -> dict:
     return info
 
 
-def ensure_proxy(runner: dict):
+def ensure_proxy(runner: dict, name: str = PROXY_NAME):
     """Starts the egress proxy (mitmproxy + docker/inject_auth.py addon) unless it already runs with the same settings."""
     d = runner.get("docker") or {}
     allow = ",".join(d.get("egress_allow", ["api.anthropic.com"]))
@@ -102,14 +103,14 @@ def ensure_proxy(runner: dict):
         r = _run(["docker", "pull", "-q", PROXY_IMAGE])
         if r.returncode:
             raise SystemExit(f"failed to pull {PROXY_IMAGE}: {r.stderr}")
-    st = _run(["docker", "inspect", "-f", "{{.State.Running}} {{range .Config.Env}}{{.}};{{end}}", PROXY_NAME])
+    st = _run(["docker", "inspect", "-f", "{{.State.Running}} {{range .Config.Env}}{{.}};{{end}}", name])
     if st.returncode == 0 and st.stdout.startswith("true") and f"ARENA_ALLOW={allow};" in st.stdout \
             and f"ARENA_DUMMY_TOKEN={_dummy_token()};" in st.stdout and f"ARENA_PASSTHRU={passthru};" in st.stdout:
         return
-    _run(["docker", "rm", "-f", PROXY_NAME])
+    _run(["docker", "rm", "-f", name])
     conf = STATE / "mitm"
     conf.mkdir(parents=True, exist_ok=True)
-    r = _run(["docker", "run", "-d", "--name", PROXY_NAME, "--network", "bridge", "--restart", "unless-stopped",
+    r = _run(["docker", "run", "-d", "--name", name, "--network", "bridge", "--restart", "unless-stopped",
               "-e", f"ARENA_ALLOW={allow}", "-e", f"ARENA_DUMMY_TOKEN={_dummy_token()}",
               "-e", f"ARENA_PASSTHRU={passthru}",
               "-v", f"{conf}:/home/mitmproxy/.mitmproxy",
@@ -119,7 +120,7 @@ def ensure_proxy(runner: dict):
               "--set", "connection_strategy=lazy", "--set", "flow_detail=0"]
              + (["--set", f"ignore_hosts={ignore}"] if ignore else []))
     if r.returncode:
-        raise SystemExit(f"failed to start {PROXY_NAME}: {r.stderr}")
+        raise SystemExit(f"failed to start {name}: {r.stderr}")
     import time
     for _ in range(50):
         if (conf / "mitmproxy-ca-cert.pem").exists():
@@ -135,21 +136,21 @@ def dummy_token() -> str:
     return _dummy_token()
 
 
-def create_cell_network(cell: str) -> str:
+def create_cell_network(cell: str, proxy: str = PROXY_NAME) -> str:
     """A separate internal network per cell: parallel runs cannot see each other; the only way out is the proxy."""
     net = f"arena-net-{cell}"
     _run(["docker", "network", "rm", net])
     r = _run(["docker", "network", "create", "--internal", net])
     if r.returncode:
         raise RuntimeError(f"docker network create {net}: {r.stderr}")
-    r = _run(["docker", "network", "connect", "--alias", PROXY_NAME, net, PROXY_NAME])
+    r = _run(["docker", "network", "connect", "--alias", proxy, net, proxy])
     if r.returncode:
         raise RuntimeError(f"connecting the proxy to {net}: {r.stderr}")
     return net
 
 
-def remove_cell_network(net: str):
-    _run(["docker", "network", "disconnect", "-f", net, PROXY_NAME])
+def remove_cell_network(net: str, proxy: str = PROXY_NAME):
+    _run(["docker", "network", "disconnect", "-f", net, proxy])
     _run(["docker", "network", "rm", net])
 
 

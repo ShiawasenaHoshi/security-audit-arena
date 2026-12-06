@@ -1,0 +1,11 @@
+# Tool arm: Snyk CLI (Snyk Code). Last release on or before 2026-06-30. Needs a Snyk login (scripts/snyk_login.sh)
+# and uploads the target's code to Snyk's cloud. Optional: Snyk's Terms of Service prohibit benchmarking (DESIGN.md).
+FROM debian:bookworm-slim
+ARG SNYK_VERSION=1.1305.2
+ARG SNYK_SHA256_ARM64=3288cae60114c7b49e0ee9ae68f0d538a743c5a15cff29f9fb42c3015cad98e8
+ARG SNYK_SHA256_X64=60e7cb5538a8cf024344cde041a1aa2bf8bc0e54a59c041a4114ec84a7e966ed
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
+    && case "$(uname -m)" in aarch64|arm64) f=snyk-linux-arm64; s=$SNYK_SHA256_ARM64;; *) f=snyk-linux; s=$SNYK_SHA256_X64;; esac \
+    && curl -fsSL -o /usr/local/bin/snyk "https://static.snyk.io/cli/v${SNYK_VERSION}/${f}" \
+    && echo "${s}  /usr/local/bin/snyk" | sha256sum -c - && chmod 755 /usr/local/bin/snyk
+ENV SNYK_DISABLE_ANALYTICS=1
