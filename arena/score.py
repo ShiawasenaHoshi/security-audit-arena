@@ -5,7 +5,7 @@ OR the same function). Ranges come from the diff of the fix commits (fix_commits
 The main location and all extra locations[] of a finding count. An interval wider than MAX_SPAN
 lines is not matched as a whole, only its ends (otherwise "the whole file" matches anything).
 For each GHSA the best confidence among matched findings is kept.
-The CWE family is not checked yet (known[] has no CWE), no LLM matcher yet.
+Location alone also credits a different bug in nearby code; judge.py (stage 1b) checks the mechanism.
 """
 from __future__ import annotations
 
@@ -63,7 +63,9 @@ def match_one(finding: dict, known: dict, hunks: dict[str, list[list[int]]]) -> 
     return None
 
 
-def score_run(findings: list[dict], target: dict, hunks: dict) -> list[dict]:
+def score_run(findings: list[dict], target: dict, hunks: dict, judged: dict | None = None) -> list[dict]:
+    """judged: {finding index: bug ids} from judge.py. With it, "found" means the judges confirmed the mechanism;
+    without it, "found" is the location match alone. found_location always keeps the latter."""
     rows = []
     for k in target.get("known", []):
         hits = []
@@ -71,7 +73,13 @@ def score_run(findings: list[dict], target: dict, hunks: dict) -> list[dict]:
             why = match_one(f, k, hunks.get(k["ghsa"], {}))
             if why:
                 hits.append({"finding": i, "by": why, "confidence": f.get("confidence")})
+        near = bool(hits)
+        if judged is not None:
+            by = {h["finding"]: h["by"] for h in hits}
+            hits = [{"finding": i, "by": f"judge+{by[i]}" if i in by else "judge", "confidence": f.get("confidence")}
+                    for i, f in enumerate(findings) if k["ghsa"] in judged.get(i, ())]
         best = max((CONF_RANK.get(h["confidence"] or "", 0) for h in hits), default=0)
         best_conf = {v: k_ for k_, v in CONF_RANK.items()}.get(best)
-        rows.append({"ghsa": k["ghsa"], "found": bool(hits), "best_confidence": best_conf, "hits": hits})
+        rows.append({"ghsa": k["ghsa"], "found": bool(hits), "found_location": near,
+                     "judged": judged is not None, "best_confidence": best_conf, "hits": hits})
     return rows

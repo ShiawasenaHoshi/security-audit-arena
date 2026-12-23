@@ -141,7 +141,9 @@ Each runner is described by `runners/<name>.yaml`:
 
 ## 5. Scoring
 
-**Stage 1. Known vulnerabilities: the main metric, no judge.** First deterministic: the same file and an overlap with the fix lines ±15, or the same function, plus the CWE family. If that fails, an LLM matcher compares the finding with the `mechanism` field of the ground truth.
+**Stage 1. Known vulnerabilities: location.** Deterministic: the same file and an overlap with the fix lines ±15, or the same function. This shows only that a finding is near the bug.
+
+**Stage 1b. Mechanism check (`arena judge-export`, `judge-import`).** Two judges independently read all findings, shuffled and without arm, runner or run labels, next to the ground-truth `mechanism` and the fix diffs. A bug is found only if both say "full": the finding describes the same root cause. For a bug that bundles several defects, one of them is enough. Disagreements are stored and not counted. Verdicts are bound to the hash of `findings.json`. On the first 144 findings location matching alone had credited 85 bug hits; 69 survived.
 
 **Stage 2. Dedup.** Findings of all runs of one target are grouped by root cause: anchor file + function + CWE, then a comparison of mechanisms (modelled on `mantis-dedupe`).
 

@@ -33,7 +33,7 @@ def _load_rows(run_roots: list[Path]) -> list[dict]:
                 "run": root.name, "target": man["cell"]["target"], "arm": man["cell"]["arm"],
                 "rep": man["cell"]["repeat"], "status": man.get("status"), "accepted": man.get("accepted"),
                 "isolation": (man.get("isolation") or {}).get("mode"),
-                "score": {k["ghsa"]: k for k in score},
+                "score": {k["ghsa"]: k for k in score}, "judged": any(k.get("judged") for k in score),
                 "findings": len(findings), "unmatched": len([i for i in range(len(findings)) if i not in matched]),
                 "tokens": usage.get("tokens_all") or 0, "cost": usage.get("total_cost_usd"),
                 "wall_s": usage.get("wall_s") or 0,
@@ -47,6 +47,19 @@ def _load_rows(run_roots: list[Path]) -> list[dict]:
 
 def _fmt_tok(n: float) -> str:
     return f"{n / 1e6:.2f}M"
+
+
+def _basis(rows: list[dict]) -> str:
+    agent = [r for r in rows if r["kind"] != "tool"]
+    judged = [r for r in rows if r["judged"]]
+    if not judged:
+        return ("Found = location match only (file + fix lines ±15 or function), "
+                "so false matches in nearby code are possible.")
+    s = ("Found = blind judges confirmed that a finding describes the known bug's root cause, not just nearby code; "
+         "~ marks a location-only match the judges rejected (not counted).")
+    if len(judged) < len(agent):
+        s += f" {len(agent) - len(judged)} run(s) are not judged yet and use the location match alone."
+    return s
 
 
 def render(run_roots: list[Path], targets_meta: dict, title: str) -> str:
@@ -63,8 +76,7 @@ def render(run_roots: list[Path], targets_meta: dict, title: str) -> str:
            "Legend: ✓ found (best confidence in parentheses), · not found. "
            "\"Beyond ground truth\": findings that match no `known[]` entry; "
            "count only, no details (disclosure rule). Cost: `total_cost_usd` at API list price where the runner reports it (cursor does not); "
-           "runs used a subscription. Stage 1 is a deterministic match (file + fix lines ±15 or function), "
-           "so false matches in nearby code are possible.", ""]
+           "runs used a subscription. " + _basis(rows), ""]
     if any(r["kind"] == "tool" for r in rows):
         out += ["Tool arms are classic static analyzers (no LLM, 0 tokens, deterministic, so one run each). Their "
                 "findings are raw, untriaged rule hits: counts \"beyond ground truth\" are not comparable with the "
@@ -74,7 +86,8 @@ def render(run_roots: list[Path], targets_meta: dict, title: str) -> str:
             f"cost at API list price: ${total_cost:.2f}.", ""]
     for t in sorted(by_t, key=lambda x: list(targets_meta).index(x) if x in targets_meta else 99):
         trs = by_t[t]
-        known = [k["ghsa"] for k in targets_meta.get(t, {}).get("known", [])]
+        known = [k["ghsa"] for k in targets_meta.get(t, {}).get("known", [])
+                 if any(k["ghsa"] in r["score"] for r in trs)]   # bugs older than the cutoff are not scored
         src = {k["ghsa"]: k.get("source", "ghsa") for k in targets_meta.get(t, {}).get("known", [])}
         out += [f"## {t}", ""]
         short = {g: (g if not g.startswith("GHSA") else g[:9]) for g in known}
@@ -87,7 +100,8 @@ def render(run_roots: list[Path], targets_meta: dict, title: str) -> str:
                 cells = []
                 for g in known:
                     k = r["score"].get(g)
-                    cells.append(f"✓ ({k.get('best_confidence') or '?'})" if k and k["found"] else "·")
+                    cells.append(f"✓ ({k.get('best_confidence') or '?'})" if k and k["found"] else
+                                 "~" if k and k.get("found_location") else "·")
                 out.append("| " + " | ".join([a, f"r{r['rep']}", r["status"] + ("" if r["accepted"] else " ✗")]
                                              + cells + [str(r["findings"]), str(r["unmatched"]), _fmt_tok(r["tokens"]),
                                                         f"{r['cost']:.2f}" if r["cost"] is not None else "—",

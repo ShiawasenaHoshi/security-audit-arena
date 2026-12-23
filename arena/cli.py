@@ -22,9 +22,9 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import fetch, normalize, score
+from . import fetch, judge, normalize, score
 from . import docker_env, runner_claude, runner_cursor, runner_tool
-from .config import ROOT, load_arm, load_runner, runner_cutoff, select_targets
+from .config import ROOT, _as_date, fresh_known, load_arm, load_runner, runner_cutoff, select_targets
 
 RUNS = ROOT / "runs"
 CONTRACT = (ROOT / "prompts" / "output_contract.md").read_text()
@@ -454,6 +454,29 @@ def cmd_summary(args):
     print(f"summary: {args.out}")
 
 
+def _judge_dirs(runs: str) -> tuple[list, dict]:
+    from .config import load_pool
+    dirs = [(d, m) for r in runs.split(",") for d, m in _iter_runs(RUNS / r)
+            if (d / "findings.json").exists() and (m.get("isolation") or {}).get("mode") == "docker"]
+    if not dirs:
+        raise SystemExit(f"no docker runs in: {runs}")
+    return dirs, {t["id"]: t for t in load_pool()["targets"]}
+
+
+def cmd_judge_export(args):
+    dirs, pool = _judge_dirs(args.runs)
+    print(f"{judge.export(dirs, pool, Path(args.out))} findings -> {args.out}")
+
+
+def cmd_judge_import(args):
+    dirs, pool = _judge_dirs(args.runs)
+    files = [Path(f) for f in args.verdicts.split(",")]
+    names = args.judges.split(",")
+    if len(files) != len(names):
+        raise SystemExit("--verdicts and --judges must have the same length")
+    print(judge.import_verdicts(dirs, pool, files, names))
+
+
 def cmd_score(args, quiet: bool = False):
     run_root = RUNS / args.run
     from .config import load_pool
@@ -462,7 +485,11 @@ def cmd_score(args, quiet: bool = False):
     for d, man in _iter_runs(run_root):
         t = pool[man["cell"]["target"]]
         findings = json.loads((d / "findings.json").read_text())
-        res = score.score_run(findings, t, fetch.fix_hunks(t))
+        hunks = fetch.fix_hunks(t)
+        cutoff = (man.get("runner") or {}).get("cutoff")
+        if cutoff and cutoff != "None":
+            t = {**t, "known": fresh_known(t, _as_date(cutoff))}
+        res = score.score_run(findings, t, hunks, judge.load(d))
         _dump(d / "score_stage1.json", res)
         usage = json.loads((d / "usage.json").read_text())
         rows.append({**man["cell"], "status": man["status"], "accepted": man["accepted"],
@@ -527,6 +554,15 @@ def main(argv=None):
     sm.add_argument("--out", required=True)
     sm.add_argument("--title", default="Results")
     sm.set_defaults(func=cmd_summary)
+    je = sub.add_parser("judge-export", help="blind judging pack: shuffled findings, known bugs, fix diffs")
+    je.add_argument("--runs", required=True, help="comma-separated run-ids")
+    je.add_argument("--out", required=True, help="new folder outside the repo")
+    je.set_defaults(func=cmd_judge_export)
+    ji = sub.add_parser("judge-import", help="store judges' verdicts; then rerun score or summary")
+    ji.add_argument("--runs", required=True)
+    ji.add_argument("--verdicts", required=True, help="comma-separated verdict files, one per judge")
+    ji.add_argument("--judges", required=True, help="comma-separated judge names (models)")
+    ji.set_defaults(func=cmd_judge_import)
     rs = sub.add_parser("rescan")
     rs.add_argument("--run", required=True)
     rs.set_defaults(func=cmd_rescan)

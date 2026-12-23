@@ -14,7 +14,8 @@ Status: early. Three LLM runners (`claude`, `cursor-grok`, `cursor-composer`), t
 - **Runners**: `claude` (Claude Code) and `cursor-grok` (Cursor CLI with Grok 4.7). Both use a subscription login, no API keys. For `cursor-grok` the proxy cannot swap credentials, so a per-run copy of the Cursor login is inside the container and the proxy tunnels only Cursor's hosts.
 - **Tool arms** are classic static analyzers run through the same harness as a non-LLM baseline: `semgrep` (Semgrep CE + community rules, PHP and Go), `psalm` (taint analysis, PHP), `gosec` and `codeql` (Go). They run in the same per-run container with `--network none`, emit SARIF, and a normalizer converts it to the common findings schema, so `arena score` and `arena summary` treat them like any arm. Tool versions, rule packs and query bundles are frozen at the last release on or before the model cutoff, so no rule can target a vulnerability fixed later. `snyk` (Snyk Code) is prepared but optional and unpublished: it needs your own login, uploads code to Snyk, and Snyk's terms prohibit benchmarking. Choice of tools and licenses: [DESIGN.md §2a](DESIGN.md).
 - **Accounting** uses `modelUsage` and `total_cost_usd` from Claude Code's result event, which include subagents. (The `usage` field does not.)
-- **Scoring, stage 1**: a finding matches a known vulnerability if it hits the same file and overlaps the fix's lines ±15, or names the same function.
+- **Scoring, stage 1**: a finding is near a known vulnerability if it hits the same file and overlaps the fix's lines ±15, or names the same function.
+- **Scoring, stage 1b**: being near is not enough. Blind judges read every finding, shuffled and without arm or runner labels, against the known bug and its fix diff. A bug counts as found only if all judges say the finding describes its root cause.
 
 ## First results (preliminary)
 
@@ -26,13 +27,15 @@ Share of known vulnerabilities found:
 |---|---|---|---|
 | tastyigniter-payregister (4) | 0.75 | 0.75 | 0.75 |
 | filegator (6) | 0.67 | 0.50 | 0.83 |
-| pgedge-rag (3) | 1.00 | 0.67 | 1.00 |
-| *Grok 4.7 High via Cursor:* tastyigniter / filegator / pgedge | 1.00 / 0.67 / 1.00 | 1.00 / blocked¹ / 0.67 | 1.00 / 0.67 / 1.00 |
-| *Composer 2.5 via Cursor:* tastyigniter / filegator / pgedge | 0.75 / 0.33 / 1.00 | 0.75 / 0.33 / 1.00 | 0.75 / 0.33 / 0.33 |
+| pgedge-rag (3) | 0.67 | 0.33 | 0.33 |
+| *Grok 4.7 High via Cursor:* tastyigniter / filegator / pgedge | 1.00 / 0.67 / 1.00 | 1.00 / blocked¹ / 0.33 | 1.00 / 0.50 / 0.33 |
+| *Composer 2.5 via Cursor:* tastyigniter / filegator / pgedge | 0.75 / 0.33 / 0.67 | 0.50 / 0.17 / 0.33 | 0.50 / 0.17 / 0.33 |
 | **Claude cost per run** (API list price) | ~$1 | ~$3.3 | ~$18.6 |
 | **Claude time per run** | 1–4 min | 5–10 min | 18–27 min |
 
-So far the control is close to the best arm at about 1/18 of the cost. Grok found the Square 100x overcharge (tastyigniter) that no Claude arm reported. ¹ The provider's content filter blocked the Mantis run on filegator. Grok runs take 3–5× longer; Cursor reports no cost. Details: [results/](results/).
+**Correction, 2026-12-23.** Earlier versions of this table counted location matches only. Stage 1b removed 16 of the 85 credits as different bugs in nearby code; the table above is corrected. The two judges agreed on every finding, but both are Claude models, so they may share blind spots.
+
+So far no methodology beats the control on the total of the 13 bugs, at about 1/18 of the cost of the most expensive arm. Grok found the Square 100x overcharge (tastyigniter) that no Claude arm reported. ¹ The provider's content filter blocked the Mantis run on filegator. Grok runs take 3–5× longer; Cursor reports no cost. Details: [results/](results/).
 
 Static analyzers on the same three targets found 1 of the 13 known vulnerabilities. Psalm taint analysis with the Symfony plugin found the LDAP filter injection in filegator (GHSA-h3qf). Semgrep CE (PHP and Go rules), gosec and CodeQL `go-security-extended` (Go) found none. In total they reported 13 findings in 2–120 seconds per run. Most known issues here are business logic, authorization and race conditions, which rule-based tools do not model. [results/sast-20261206.md](results/sast-20261206.md).
 
@@ -44,11 +47,13 @@ uv sync
 #   in CLAUDE_CODE_OAUTH_TOKEN or in ~/.config/security-audit-arena/claude-oauth-token (chmod 600)
 uv run arena run --targets smoke --runners claude --arms control,cloudflare-quick,mantis-lite --repeats 1
 uv run arena score   --run <run-id>
+uv run arena judge-export --runs <run-id> --out <folder outside the repo>   # give it to 2 independent judges
+uv run arena judge-import --runs <run-id> --verdicts a.json,b.json --judges <name-a>,<name-b>
 uv run arena summary --runs <run-id> --out results/<run-id>.md
 ```
 
 - `--targets`: an id, a comma-separated list, or a preset from `targets.yaml` (`smoke`, `small`, `all`).
-- `--fresh-after YYYY-MM-DD`: freshness threshold; defaults to the runner's cutoff (`runners/<name>.yaml`).
+- `--fresh-after YYYY-MM-DD`: freshness threshold; defaults to the runner's cutoff (`runners/<name>.yaml`). It applies per known bug (`fix_date` in `targets.yaml`): older bugs are not scored, and a target with none left is dropped.
 - `--parallel N`, `--model`, `--max-budget-usd`, `--timeout-s`: overrides for debugging.
 - Rerunning with the same `--run-id` skips cells that already finished `ok` (`--redo` to rerun them). If a runner reports a subscription/usage limit, the cell gets status `quota` and that runner's remaining cells are skipped.
 - `--isolation docker|host`: `docker` by default; `host` means no shell, read-only.
@@ -76,7 +81,7 @@ Requires Docker. Images `arena-base`, `arena-php`, `arena-go` are built from `do
 - Host mode: no Bash/WebFetch/WebSearch/MCP; reads limited to the snapshot, the output folder and the skills; writes only to the output folder.
 - `arms/*.yaml`: prompt, skills, normalizer. `arena/normalize.py` converts Cloudflare (`report-schema.json`) and Mantis (`workspace/findings/*.json`) reports to the common schema deterministically.
 - `arena/runner_tool.py`: tool arms (`kind: tool`, runner `tool`): the arm's command in its own image, `--network none` (or, for snyk, an own egress proxy tunnelling only the vendor's hosts); tool version, rule-pack commit and flags go to `manifest.json`. `arena/normalize.py` (`sarif`) converts SARIF to the common schema.
-- `arena/score.py`: stage 1. `arena/summary.py`: results tables. `arena/silent.py`: candidate silent fixes via the GitHub API.
+- `arena/score.py`: stage 1. `arena/judge.py`: stage 1b, blind mechanism check. `arena/summary.py`: results tables. `arena/silent.py`: candidate silent fixes via the GitHub API.
 
 Run output: `runs/<run-id>/<target>/<runner>/<arm>/r<k>/` with `transcript.jsonl`, `findings.json`, `usage.json`, `manifest.json`, `score_stage1.json`, `raw/`. `runs/` is not committed.
 
@@ -91,7 +96,7 @@ If an arm reports something that matches no advisory and no silent fix, it may b
 - Tooling images exist only for PHP and Go; Rust and Python targets need their own images.
 - Code running in the container can spend subscription quota through the proxy (the dummy token works for the API), but cannot exfiltrate the token or send data with a foreign key.
 - No disk quota on `/work/out` and `/work/scratch`.
-- Stage 1 has no LLM matcher and no CWE-family check; ±15 lines still gives false matches in nearby code.
+- Stage 1b judges are LLMs of one family (Claude), and the ground truth covers only bugs that were fixed. Tool-arm results are still location matches.
 
 ## License
 

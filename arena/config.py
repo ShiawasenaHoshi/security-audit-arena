@@ -41,6 +41,11 @@ def load_arm(name: str) -> dict:
     return arm
 
 
+def fresh_known(target: dict, cutoff: dt.date) -> list[dict]:
+    """Known bugs whose earliest fix is after the model cutoff: only these measure finding, not memory."""
+    return [k for k in target["known"] if _as_date(k["fix_date"]) > cutoff]
+
+
 def select_targets(spec: str, fresh_after: dt.date | None) -> tuple[list[dict], list[str]]:
     """spec: an id, a comma-separated list of ids or a preset name. Returns (targets, dropped by freshness)."""
     pool = load_pool()
@@ -61,9 +66,13 @@ def select_targets(spec: str, fresh_after: dt.date | None) -> tuple[list[dict], 
             continue
         seen.add(i)
         t = by_id[i]
-        if fresh_after and _as_date(t["fix_date"]) <= fresh_after:
-            dropped.append(f"{i} (fix_date {t['fix_date']} <= {fresh_after})")
-            continue
+        if fresh_after:
+            t = {**t, "known": fresh_known(t, fresh_after)}
+            if not t["known"]:
+                dropped.append(f"{i} (every known fix is dated <= {fresh_after})")
+                continue
+            if stale := [k["ghsa"] for k in by_id[i]["known"] if k not in t["known"]]:
+                dropped.append(f"{i}: {', '.join(stale)} not scored (fixed <= {fresh_after})")
         out.append(t)
     return out, dropped
 
