@@ -14,6 +14,7 @@
 presets:
   smoke: [filegator]
   small: [tastyigniter-payregister, filegator, pgedge-rag]
+  wide: [atomic-server, oauthlib, djangocms-versioning, djangocms-moderation, rembg, domshell]
   all: "*"
 
 targets:
@@ -180,7 +181,8 @@ targets:
         fix_commits: [98517d8921c7]
         fix_date: 2026-07-06
         class: auth
-        files: [server/src/plugins/invite.rs]
+        files: [lib/src/plugins/invite.rs, server/src/appstate.rs]   # moved to server/ before the fix, so fix lines do not apply; matched by function
+        function: construct_invite_redirect
         mechanism: unauthenticated /setup invite grants write access to the whole drive
       - ghsa: GHSA-ff87-73jp-f3v4
         fix_commits: [006ff290f7ec, 2d4535fcd847, e7f551d38504]

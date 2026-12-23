@@ -53,6 +53,8 @@ def _dump(path: Path, obj):
 
 TOOLCHAIN = {"php": "php 8.2 (cli, common extensions), composer, python3, node 22, git, ripgrep, jq, sqlite3, gcc/make",
              "go": "go 1.26.5 (GOFLAGS=-mod=vendor, offline), python3, node 22, git, ripgrep, jq, sqlite3, gcc/make",
+             "python": "python 3.11 with the project's third-party libraries, pytest, node 22, git, ripgrep, jq, sqlite3, gcc/make",
+             "rust": "no Rust toolchain (read the code, do not try to build it), python3, node 22, git, ripgrep, jq, sqlite3, gcc/make",
              None: "python3, node 22, git, ripgrep, jq, sqlite3, gcc/make"}
 
 

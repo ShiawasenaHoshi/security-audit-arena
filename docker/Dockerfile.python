@@ -1,0 +1,10 @@
+# Python targets on top of the base: third-party dependencies of the Python targets, wheels only.
+# djangocms-versioning is left out on purpose: it is itself a target, and a released wheel would contain its fixes.
+FROM arena-base:latest
+RUN pip3 install --break-system-packages --no-cache-dir --only-binary :all: \
+      "cryptography>=43" "pyjwt>=2,<3" "blinker>=1.4" pytest mock \
+      "Django>=5.2,<5.3" "django-cms>=5.0,<5.1" "django-fsm-2==4.1.0" "django-treebeard<5" \
+      django-sekizai django-classy-tags "django-admin-sortable2>=2" pytest-django \
+      "numpy>=2.3,<3" "pillow>=12.1,<13" "onnxruntime>=1.23.2,<2" "fastapi>=0.128,<0.129" \
+      aiohttp asyncer click filetype python-multipart sniffio uvicorn requests \
+      pymatting pooch scikit-image scipy jsonschema tqdm watchdog gradio

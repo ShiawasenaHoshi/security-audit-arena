@@ -17,6 +17,7 @@ docker:
   images:                          # tooling by target language; built from docker/Dockerfile.*
     php: arena-php:latest
     go: arena-go:latest
+    python: arena-python:latest
     default: arena-base:latest
 # Built-in tools: read, subagents, write. Docker mode adds Bash.
 # WebFetch and WebSearch are never given; MCP is disabled (--strict-mcp-config).
