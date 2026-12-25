@@ -272,6 +272,7 @@ def run_cell(runner: dict, prompt: str, paths: dict, run_dir: Path, *, model: st
             except ProcessLookupError:
                 pass
 
+    agents: set = set()   # ids of background subagents
     timer = threading.Timer(timeout_s, _kill, args=("timeout",))
     timer.start()
     try:
@@ -296,6 +297,11 @@ def run_cell(runner: dict, prompt: str, paths: dict, run_dir: Path, *, model: st
                 for block in (ev.get("message") or {}).get("content") or []:
                     if isinstance(block, dict) and block.get("type") == "tool_use":
                         info["tool_calls"][block.get("name", "?")] += 1
+            elif et == "system" and st == "task_started" and ev.get("task_type") == "local_agent":
+                agents.add(ev.get("task_id"))
+            elif et == "system" and st == "task_notification":
+                if ev.get("status") == "stopped" and ev.get("task_id") in agents:
+                    info["agents_stopped"] = info.get("agents_stopped", 0) + 1
             elif et == "result":
                 # after background subagents the main session wakes up and emits another result;
                 # cost and modelUsage in them are cumulative, num_turns is not
@@ -316,6 +322,8 @@ def run_cell(runner: dict, prompt: str, paths: dict, run_dir: Path, *, model: st
         info["status"] = "no_result"
     elif info["result"].get("is_error") or info["result"].get("subtype") != "success":
         info["status"] = f"error:{info['result'].get('subtype')}"
+    elif info.get("agents_stopped"):
+        info["status"] = "agents_stopped"   # the CLI ended the session while audit subagents were still working
     else:
         info["status"] = "ok"
     info["tool_calls"] = dict(info["tool_calls"])

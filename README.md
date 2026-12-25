@@ -4,7 +4,7 @@ A reproducible test bench for comparing AI security-audit methodologies (skills,
 
 The question it answers: does a methodology such as Google's Mantis skills or Cloudflare's security-audit-skill find more real vulnerabilities than the bare model, and at what cost?
 
-Status: early. Three LLM runners (`claude`, `cursor-grok`, `cursor-composer`), three agent arms, four static-analyzer arms (a non-LLM baseline), stage-1 scoring. Design: [DESIGN.md](DESIGN.md). Target pool: [targets.yaml](targets.yaml).
+Three LLM runners (`claude`, `cursor-grok`, `cursor-composer`), three agent arms, four static-analyzer arms (a non-LLM baseline), stage-1 scoring. Design: [DESIGN.md](DESIGN.md). Target pool: [targets.yaml](targets.yaml).
 
 ## How it works
 
@@ -17,27 +17,35 @@ Status: early. Three LLM runners (`claude`, `cursor-grok`, `cursor-composer`), t
 - **Scoring, stage 1**: a finding is near a known vulnerability if it hits the same file and overlaps the fix's lines ±15, or names the same function.
 - **Scoring, stage 1b**: being near is not enough. Blind judges read every finding, shuffled and without arm or runner labels, against the known bug and its fix diff. A bug counts as found only if all judges say the finding describes its root cause.
 
-## First results (preliminary)
+## Results
 
-Three targets, Claude Code with `claude-opus-5-5`, one run per cell. This is a harness check, not a verdict: one run per cell is noise.
+**No sign so far that a methodology pays for itself.** Nine targets, 33 known vulnerabilities, 226 runs of Claude Code with `claude-opus-5-5`, findings confirmed by two blind judges:
 
-Share of known vulnerabilities found:
+| One pass over 9 targets | Known bugs found (of 33) | Cost (API list price) |
+|---|---|---|
+| control, 1 run | 16.7 | $11 |
+| control, 3 runs together | 20.1 | $34 |
+| mantis-lite, 1 run | 15.7 | $41 |
+| cloudflare-quick, 1 run | 20.3 | $177 |
 
-| Target (known vulns) | control | mantis-lite | cloudflare-quick |
+For the same money, repeated control runs find 20.0 bugs against 15.7 for Mantis (95% interval of the difference: −8.0 to +0.5) and 22.2 against 20.3 for Cloudflare (−5.1 to +0.3). So the methodologies are not proven worse, but nothing shows that they are worth the price. Cloudflare did find three bugs that 20 control runs never found.
+
+**The one-page answer, with trust level and advice: [results/verdict-20261225.md](results/verdict-20261225.md).**
+
+### Other models (one run per cell, noise level)
+
+Share of known vulnerabilities found on tastyigniter-payregister (4) / filegator (6) / pgedge-rag (3):
+
+| Runner | control | mantis-lite | cloudflare-quick |
 |---|---|---|---|
-| tastyigniter-payregister (4) | 0.75 | 0.75 | 0.75 |
-| filegator (6) | 0.67 | 0.50 | 0.83 |
-| pgedge-rag (3) | 0.67 | 0.33 | 0.33 |
-| *Grok 4.7 High via Cursor:* tastyigniter / filegator / pgedge | 1.00 / 0.67 / 1.00 | 1.00 / blocked¹ / 0.33 | 1.00 / 0.50 / 0.33 |
-| *Composer 2.5 via Cursor:* tastyigniter / filegator / pgedge | 0.75 / 0.33 / 0.67 | 0.50 / 0.17 / 0.33 | 0.50 / 0.17 / 0.33 |
-| **Claude cost per run** (API list price) | ~$1 | ~$3.3 | ~$18.6 |
-| **Claude time per run** | 1–4 min | 5–10 min | 18–27 min |
+| Grok 4.7 High via Cursor | 1.00 / 0.67 / 1.00 | 1.00 / blocked¹ / 0.33 | 1.00 / 0.50 / 0.33 |
+| Composer 2.5 via Cursor | 0.75 / 0.33 / 0.67 | 0.50 / 0.17 / 0.33 | 0.50 / 0.17 / 0.33 |
 
-**Correction, 2026-12-23.** Earlier versions of this table counted location matches only. Stage 1b removed 16 of the 85 credits as different bugs in nearby code; the table above is corrected. The two judges agreed on every finding, but both are Claude models, so they may share blind spots.
+¹ The provider's content filter blocked this run. Grok found the Square 100x overcharge (tastyigniter) that no Claude run reported. Details: [results/](results/).
 
-So far no methodology beats the control on the total of the 13 bugs, at about 1/18 of the cost of the most expensive arm. Grok found the Square 100x overcharge (tastyigniter) that no Claude arm reported. ¹ The provider's content filter blocked the Mantis run on filegator. Grok runs take 3–5× longer; Cursor reports no cost. Details: [results/](results/).
+### Static analyzers
 
-Static analyzers on the same three targets found 1 of the 13 known vulnerabilities. Psalm taint analysis with the Symfony plugin found the LDAP filter injection in filegator (GHSA-h3qf). Semgrep CE (PHP and Go rules), gosec and CodeQL `go-security-extended` (Go) found none. In total they reported 13 findings in 2–120 seconds per run. Most known issues here are business logic, authorization and race conditions, which rule-based tools do not model. [results/sast-20261206.md](results/sast-20261206.md).
+Static analyzers on the first three targets (tastyigniter-payregister, filegator, pgedge-rag) found 1 of the 13 known vulnerabilities. Psalm taint analysis with the Symfony plugin found the LDAP filter injection in filegator (GHSA-h3qf). Semgrep CE (PHP and Go rules), gosec and CodeQL `go-security-extended` (Go) found none. In total they reported 13 findings in 2–120 seconds per run. Most known issues here are business logic, authorization and race conditions, which rule-based tools do not model. [results/sast-20261206.md](results/sast-20261206.md).
 
 ## Running
 
@@ -50,6 +58,7 @@ uv run arena score   --run <run-id>
 uv run arena judge-export --runs <run-id> --out <folder outside the repo>   # give it to 2 independent judges
 uv run arena judge-import --runs <run-id> --verdicts a.json,b.json --judges <name-a>,<name-b>
 uv run arena summary --runs <run-id> --out results/<run-id>.md
+uv run python scripts/equal_cost.py <run-id>                                # methodology vs control for the same money
 ```
 
 - `--targets`: an id, a comma-separated list, or a preset from `targets.yaml` (`smoke`, `small`, `all`).
@@ -93,7 +102,8 @@ If an arm reports something that matches no advisory and no silent fix, it may b
 
 - `cursor-grok`: the Cursor login is inside the container (egress limited to Cursor's hosts); cursor-agent reports tokens but no cost; skill loading is checked by use in the transcript, not by an init event; account-level Cursor user rules still apply.
 - Tool arms report raw rule hits without triage, so their "beyond ground truth" counts are not comparable with the agent arms. Psalm needs a framework source model to see request input: the Symfony plugin is used; there is no offline Laravel model, and on a target without installed dependencies (`deps: false`) Psalm sees no framework types at all.
-- Tooling images exist only for PHP and Go; Rust and Python targets need their own images.
+- Tooling images exist for PHP, Go and Python. Rust targets are audited read-only, without a toolchain.
+- A run whose background subagents were stopped before they finished gets status `agents_stopped` and is not counted.
 - Code running in the container can spend subscription quota through the proxy (the dummy token works for the API), but cannot exfiltrate the token or send data with a foreign key.
 - No disk quota on `/work/out` and `/work/scratch`.
 - Stage 1b judges are LLMs of one family (Claude), and the ground truth covers only bugs that were fixed. Tool-arm results are still location matches.
