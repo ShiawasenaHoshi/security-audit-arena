@@ -1,7 +1,9 @@
 """Compare each methodology with several control runs that cost the same money.
 
-Reads scored runs (run `arena judge-import` and `arena score` first):
-  uv run python scripts/equal_cost.py small-20261204,wide-20261224
+From the published verdicts:
+  uv run python scripts/equal_cost.py results/data/verdicts-20261225.json
+From your own runs (run `arena judge-import` and `arena score` first):
+  uv run python scripts/equal_cost.py <run-id>,<run-id>
 """
 import collections
 import json
@@ -33,6 +35,19 @@ def load(run_ids):
     return cells, bugs
 
 
+def load_published(path):
+    """A bug counts for a run when all judges gave "full" to the same finding."""
+    data = json.loads(Path(path).read_text())
+    bugs = {t: set(b) for t, b in data["bugs"].items()}
+    cells = collections.defaultdict(list)
+    for r in data["runs"]:
+        found = set()
+        for per_judge in r["verdicts"]:
+            found |= set.intersection(*[{b for b, v in j.items() if v == "full"} for j in per_judge])
+        cells[r["target"], r["arm"]].append((found & bugs[r["target"]], r["cost_usd"]))
+    return cells, bugs
+
+
 def union_of(control, k, draws=2000):
     """Mean number of distinct bugs found by k control runs picked at random."""
     return mean([len(set().union(*[r[0] for r in random.sample(control, k)])) for _ in range(draws)])
@@ -40,7 +55,8 @@ def union_of(control, k, draws=2000):
 
 def main():
     random.seed(7)
-    cells, bugs = load(sys.argv[1].split(","))
+    src = sys.argv[1]
+    cells, bugs = load_published(src) if src.endswith(".json") else load(src.split(","))
     total = sum(map(len, bugs.values()))
     ctl = {t: cells[t, "control"] for t in bugs}
     unit = {t: mean([r[1] for r in ctl[t]]) for t in bugs}
